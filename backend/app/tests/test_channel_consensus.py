@@ -1,0 +1,665 @@
+"""Unit and API tests for Channel Consensus (Spec §F.1, §F.2)."""
+
+import math
+import uuid
+from datetime import datetime, timezone, timedelta
+from typing import Dict, Any, List
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.channel_consensus_routes import (
+    compute_consensus_for_ticker,
+    calculate_channel_consensus,
+    _canonical_cache_key,
+    ConsensusStock,
+)
+
+client = TestClient(app)
+
+
+# ---------------------------------------------------------------------------
+# §F.1 Backend Unit Tests — Aggregation Math (Pure, No DB)
+# ---------------------------------------------------------------------------
+
+def test_agreement_unanimous():
+    """Case 1: 3 channels, sentiments [2, 2, 2] -> agreement_pct == 100, direction BUY."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "c1": {"channel_name": "Channel 1", "trust_weight": 1.0},
+        "c2": {"channel_name": "Channel 2", "trust_weight": 1.0},
+        "c3": {"channel_name": "Channel 3", "trust_weight": 1.0},
+    }
+    recs = [
+        {"ticker": "NVDA", "channel_id": "c1", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "NVDA", "channel_id": "c2", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "NVDA", "channel_id": "c3", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 80.0, "published_at": now.isoformat()},
+    ]
+    stock = compute_consensus_for_ticker("NVDA", recs, ch_map, now, min_channels=2)
+    assert stock is not None
+    assert stock.agreement_pct == 100
+    assert stock.direction == "BUY"
+    assert stock.consensus_sentiment == 2.0
+
+
+def test_agreement_maximally_split():
+    """Case 2: sentiments [2, -2] -> pstdev = 2.0 => agreement_pct == 0."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "c1": {"channel_name": "Channel 1", "trust_weight": 1.0},
+        "c2": {"channel_name": "Channel 2", "trust_weight": 1.0},
+    }
+    recs = [
+        {"ticker": "TSLA", "channel_id": "c1", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 70.0, "published_at": now.isoformat()},
+        {"ticker": "TSLA", "channel_id": "c2", "sentiment": -2, "sentiment_score": -2.0, "conviction_score": 70.0, "published_at": now.isoformat()},
+    ]
+    stock = compute_consensus_for_ticker("TSLA", recs, ch_map, now, min_channels=2)
+    assert stock is not None
+    assert stock.agreement_pct == 0
+
+
+def test_agreement_known_dispersion():
+    """Case 3: sentiments [2, 1] -> pstdev = 0.5 => agreement_pct == 75."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "c1": {"channel_name": "Channel 1", "trust_weight": 1.0},
+        "c2": {"channel_name": "Channel 2", "trust_weight": 1.0},
+    }
+    recs = [
+        {"ticker": "AAPL", "channel_id": "c1", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 60.0, "published_at": now.isoformat()},
+        {"ticker": "AAPL", "channel_id": "c2", "sentiment": 1, "sentiment_score": 1.0, "conviction_score": 60.0, "published_at": now.isoformat()},
+    ]
+    stock = compute_consensus_for_ticker("AAPL", recs, ch_map, now, min_channels=2)
+    assert stock is not None
+    assert stock.agreement_pct == 75
+
+
+def test_trust_weighting():
+    """Case 4: ch A (trust 2.0, sentiment -2), ch B (trust 1.0, sentiment +2) -> consensus_sentiment ≈ -0.67, direction SELL."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "cA": {"channel_name": "Bearish Pro", "trust_weight": 2.0},
+        "cB": {"channel_name": "Bullish Casual", "trust_weight": 1.0},
+    }
+    recs = [
+        {"ticker": "MSFT", "channel_id": "cA", "sentiment": -2, "sentiment_score": -2.0, "conviction_score": 75.0, "published_at": now.isoformat()},
+        {"ticker": "MSFT", "channel_id": "cB", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 75.0, "published_at": now.isoformat()},
+    ]
+    stock = compute_consensus_for_ticker("MSFT", recs, ch_map, now, min_channels=2)
+    assert stock is not None
+    # (-2*2 + 2*1) / 3 = -2/3 ≈ -0.67
+    assert stock.consensus_sentiment == -0.67
+    assert stock.direction == "SELL"
+
+
+def test_weight_fallback():
+    """Case 5: channel with trust_weight = None is treated as 1.0."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "c1": {"channel_name": "Channel 1", "trust_weight": None},
+        "c2": {"channel_name": "Channel 2", "trust_weight": 1.0},
+    }
+    recs = [
+        {"ticker": "AMZN", "channel_id": "c1", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 70.0, "published_at": now.isoformat()},
+        {"ticker": "AMZN", "channel_id": "c2", "sentiment": 0, "sentiment_score": 0.0, "conviction_score": 70.0, "published_at": now.isoformat()},
+    ]
+    stock = compute_consensus_for_ticker("AMZN", recs, ch_map, now, min_channels=2)
+    assert stock is not None
+    # (2*1 + 0*1) / 2 = 1.0
+    assert stock.consensus_sentiment == 1.0
+
+
+def test_continuous_score_preference():
+    """Case 6: rec with sentiment=1, sentiment_score=1.8; conviction_level=5, conviction_score=92 uses 1.8 and 92."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "c1": {"channel_name": "Channel 1", "trust_weight": 1.0},
+    }
+    recs = [
+        {
+            "ticker": "GOOG",
+            "channel_id": "c1",
+            "sentiment": 1,
+            "sentiment_score": 1.8,
+            "conviction_level": 5,
+            "conviction_score": 92.0,
+            "published_at": now.isoformat(),
+        }
+    ]
+    stock = compute_consensus_for_ticker("GOOG", recs, ch_map, now, min_channels=1)
+    assert stock is not None
+    assert stock.consensus_sentiment == 1.8
+    assert stock.avg_conviction == 92.0
+
+
+def test_single_rec_single_channel():
+    """Case 7: 1 rec -> agreement_pct == 100, channel_count == 1; eligible only when min_channels == 1; quality multiplier 0.60 applied (BUY)."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "c1": {"channel_name": "Lone Channel", "trust_weight": 1.0},
+    }
+    recs = [
+        {
+            "ticker": "AMD",
+            "channel_id": "c1",
+            "sentiment": 2,
+            "sentiment_score": 2.0,
+            "conviction_score": 100.0,
+            "published_at": now.isoformat(),
+        }
+    ]
+    # Ineligible when min_channels == 2
+    assert compute_consensus_for_ticker("AMD", recs, ch_map, now, min_channels=2) is None
+
+    # Eligible when min_channels == 1
+    stock = compute_consensus_for_ticker("AMD", recs, ch_map, now, min_channels=1)
+    assert stock is not None
+    assert stock.channel_count == 1
+    assert stock.agreement_pct == 100
+    # raw score before multiplier:
+    # sentiment_score = 100, avg_conviction = 100, agreement_pct = 100, recency = 100, momentum = 75
+    # raw = 0.25*100 + 0.20*100 + 0.20*100 + 0.20*100 + 0.15*75 = 25 + 20 + 20 + 20 + 11.25 = 96.25
+    # multiplier = 0.60 => 96.25 * 0.60 = 57.75 => int = 57
+    assert stock.quality_score == 57
+
+
+def test_min_channels_filter():
+    """Case 8: ticker with 1 channel, min_channels=2 -> excluded from results."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {"c1": {"channel_name": "Channel 1", "trust_weight": 1.0}}
+    recs = [
+        {"ticker": "META", "channel_id": "c1", "sentiment": 2, "conviction_score": 80.0, "published_at": now.isoformat()}
+    ]
+    stock = compute_consensus_for_ticker("META", recs, ch_map, now, min_channels=2)
+    assert stock is None
+
+
+def test_dissent_and_stance():
+    """Case 9: consensus BUY; channels at +2, +1, -1, 0. Stances agree/agree/dissent/neutral; dissent lists -1 then 0."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "c_bull2": {"channel_name": "Bull 2", "trust_weight": 1.0},
+        "c_bull1": {"channel_name": "Bull 1", "trust_weight": 1.0},
+        "c_bear1": {"channel_name": "Bear 1", "trust_weight": 1.0},
+        "c_neut0": {"channel_name": "Neutral 0", "trust_weight": 1.0},
+    }
+    recs = [
+        {"ticker": "COIN", "channel_id": "c_bull2", "sentiment": 2, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "COIN", "channel_id": "c_bull1", "sentiment": 1, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "COIN", "channel_id": "c_bear1", "sentiment": -1, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "COIN", "channel_id": "c_neut0", "sentiment": 0, "conviction_score": 80.0, "published_at": now.isoformat()},
+    ]
+    # Weighted sentiment sum = 2 + 1 - 1 + 0 = 2.0 / 4 = 0.50 => BUY
+    stock = compute_consensus_for_ticker("COIN", recs, ch_map, now, min_channels=2)
+    assert stock is not None
+    assert stock.direction == "BUY"
+
+    stance_by_id = {c.channel_id: c.stance for c in stock.channels}
+    assert stance_by_id["c_bull2"] == "agree"
+    assert stance_by_id["c_bull1"] == "agree"
+    assert stance_by_id["c_bear1"] == "dissent"
+    assert stance_by_id["c_neut0"] == "neutral"
+
+    # dissent lists the -1 then the 0 (ordered by |sentiment| desc)
+    assert len(stock.dissent) == 2
+    assert stock.dissent[0].channel_id == "c_bear1"
+    assert stock.dissent[0].sentiment == -1.0
+    assert stock.dissent[1].channel_id == "c_neut0"
+    assert stock.dissent[1].sentiment == 0.0
+
+
+def test_best_source_video():
+    """Case 10: Best source video: agreeing recs conviction 70 (newer) vs 90 (older) picks 90; tie-conviction picks latest published_at."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    t_older = (now - timedelta(days=5)).isoformat()
+    t_newer = now.isoformat()
+
+    ch_map = {
+        "c1": {"channel_name": "Channel 1", "trust_weight": 1.0},
+        "c2": {"channel_name": "Channel 2", "trust_weight": 1.0},
+    }
+    recs = [
+        {"ticker": "PLTR", "channel_id": "c1", "sentiment": 2, "conviction_score": 70.0, "published_at": t_newer, "youtube_video_id": "vid_newer", "title": "Newer"},
+        {"ticker": "PLTR", "channel_id": "c2", "sentiment": 2, "conviction_score": 90.0, "published_at": t_older, "youtube_video_id": "vid_older", "title": "Older High Conviction"},
+    ]
+    stock = compute_consensus_for_ticker("PLTR", recs, ch_map, now, min_channels=2)
+    assert stock is not None
+    assert stock.best_source_video is not None
+    assert stock.best_source_video.youtube_video_id == "vid_older"
+
+    # Tie on conviction -> latest published_at wins
+    recs_tie = [
+        {"ticker": "PLTR", "channel_id": "c1", "sentiment": 2, "conviction_score": 85.0, "published_at": t_newer, "youtube_video_id": "vid_tie_newer", "title": "Tie Newer"},
+        {"ticker": "PLTR", "channel_id": "c2", "sentiment": 2, "conviction_score": 85.0, "published_at": t_older, "youtube_video_id": "vid_tie_older", "title": "Tie Older"},
+    ]
+    stock_tie = compute_consensus_for_ticker("PLTR", recs_tie, ch_map, now, min_channels=2)
+    assert stock_tie is not None
+    assert stock_tie.best_source_video.youtube_video_id == "vid_tie_newer"
+
+
+def test_ranking_difference():
+    """Case 11: Stock X (high agreement, low conviction, stale) vs Stock Y (moderate agreement, high conviction, fresh).
+    sort=agreement -> X first; sort=quality -> Y first. Thesis of the feature.
+    """
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    stale_date = (now - timedelta(days=25)).isoformat()
+    fresh_date = now.isoformat()
+
+    ch_map = {
+        "c1": {"channel_name": "Channel 1", "trust_weight": 1.0},
+        "c2": {"channel_name": "Channel 2", "trust_weight": 1.0},
+        "c3": {"channel_name": "Channel 3", "trust_weight": 1.0},
+        "c4": {"channel_name": "Channel 4", "trust_weight": 1.0},
+    }
+
+    # Stock X: unanimous agreement (sentiment 2, 2, 2, 2), but low conviction (30) and stale (25 days ago)
+    recs_x = [
+        {"ticker": "STKX", "channel_id": f"c{i}", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 30.0, "published_at": stale_date}
+        for i in range(1, 5)
+    ]
+    stock_x = compute_consensus_for_ticker("STKX", recs_x, ch_map, now, min_channels=2)
+    assert stock_x is not None
+    assert stock_x.agreement_pct == 100
+
+    # Stock Y: moderate agreement (sentiments 2, 2, 1, 1), high conviction (95) and fresh (today)
+    recs_y = [
+        {"ticker": "STKY", "channel_id": "c1", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 95.0, "published_at": fresh_date},
+        {"ticker": "STKY", "channel_id": "c2", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 95.0, "published_at": fresh_date},
+        {"ticker": "STKY", "channel_id": "c3", "sentiment": 1, "sentiment_score": 1.0, "conviction_score": 95.0, "published_at": fresh_date},
+        {"ticker": "STKY", "channel_id": "c4", "sentiment": 1, "sentiment_score": 1.0, "conviction_score": 95.0, "published_at": fresh_date},
+    ]
+    stock_y = compute_consensus_for_ticker("STKY", recs_y, ch_map, now, min_channels=2)
+    assert stock_y is not None
+    assert stock_y.agreement_pct == 75
+
+    # Check ranking under sort=agreement
+    ranked_by_agreement = sorted(
+        [stock_x, stock_y],
+        key=lambda s: (-s.agreement_pct, -s.channel_count, -abs(s.consensus_sentiment), -s.avg_conviction, s.ticker),
+    )
+    assert ranked_by_agreement[0].ticker == "STKX"
+
+    # Check ranking under sort=quality
+    ranked_by_quality = sorted(
+        [stock_x, stock_y],
+        key=lambda s: (-s.quality_score, -s.avg_conviction, -s.agreement_pct, s.ticker),
+    )
+    assert ranked_by_quality[0].ticker == "STKY"
+
+
+def test_tie_breaking():
+    """Case 12: Two stocks identical on all sort keys except ticker -> ticker asc total order."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "c1": {"channel_name": "Channel 1", "trust_weight": 1.0},
+        "c2": {"channel_name": "Channel 2", "trust_weight": 1.0},
+    }
+    recs_b = [
+        {"ticker": "BBB", "channel_id": "c1", "sentiment": 2, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "BBB", "channel_id": "c2", "sentiment": 2, "conviction_score": 80.0, "published_at": now.isoformat()},
+    ]
+    recs_a = [
+        {"ticker": "AAA", "channel_id": "c1", "sentiment": 2, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "AAA", "channel_id": "c2", "sentiment": 2, "conviction_score": 80.0, "published_at": now.isoformat()},
+    ]
+    stock_b = compute_consensus_for_ticker("BBB", recs_b, ch_map, now, min_channels=2)
+    stock_a = compute_consensus_for_ticker("AAA", recs_a, ch_map, now, min_channels=2)
+    assert stock_b is not None and stock_a is not None
+
+    ranked = sorted(
+        [stock_b, stock_a],
+        key=lambda s: (-s.agreement_pct, -s.channel_count, -abs(s.consensus_sentiment), -s.avg_conviction, s.ticker),
+    )
+    assert ranked[0].ticker == "AAA"
+    assert ranked[1].ticker == "BBB"
+
+
+def test_empty_recs():
+    """Case 13: Empty recs -> returns None / empty results, empty ticker string skipped."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {"c1": {"channel_name": "C1", "trust_weight": 1.0}}
+    assert compute_consensus_for_ticker("", [], ch_map, now, min_channels=1) is None
+    assert compute_consensus_for_ticker("   ", [{"ticker": " ", "channel_id": "c1"}], ch_map, now, min_channels=1) is None
+    assert compute_consensus_for_ticker("AAPL", [], ch_map, now, min_channels=1) is None
+
+
+def test_recency_momentum_sanity():
+    """Case 14: All recs today vs all recs 30d ago: recency ≈ 100 vs ≈ exp(-30/7)*100 ≈ 1.38; momentum 75 (only-recent)."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "c1": {"channel_name": "Channel 1", "trust_weight": 1.0},
+        "c2": {"channel_name": "Channel 2", "trust_weight": 1.0},
+    }
+    today_iso = now.isoformat()
+    old_iso = (now - timedelta(days=30)).isoformat()
+
+    recs_today = [
+        {"ticker": "TODAY", "channel_id": "c1", "sentiment": 2, "conviction_score": 80.0, "published_at": today_iso},
+        {"ticker": "TODAY", "channel_id": "c2", "sentiment": 2, "conviction_score": 80.0, "published_at": today_iso},
+    ]
+    stock_today = compute_consensus_for_ticker("TODAY", recs_today, ch_map, now, min_channels=2)
+    assert stock_today is not None
+
+    recs_old = [
+        {"ticker": "OLD", "channel_id": "c1", "sentiment": 2, "conviction_score": 80.0, "published_at": old_iso},
+        {"ticker": "OLD", "channel_id": "c2", "sentiment": 2, "conviction_score": 80.0, "published_at": old_iso},
+    ]
+    stock_old = compute_consensus_for_ticker("OLD", recs_old, ch_map, now, min_channels=2)
+    assert stock_old is not None
+
+    # Quality score for today should be significantly higher due to recency and momentum
+    assert stock_today.quality_score > stock_old.quality_score
+
+
+# ---------------------------------------------------------------------------
+# §F.2 Backend API Tests (Mocked Supabase Client)
+# ---------------------------------------------------------------------------
+
+class MockSupabaseQuery:
+    def __init__(self, table_name: str, rows: List[Dict[str, Any]], client: "MockSupabaseClient"):
+        self.table_name = table_name
+        self.rows = list(rows)
+        self.client = client
+
+    def select(self, *args, **kwargs):
+        return self
+
+    def in_(self, col: str, vals: List[Any]):
+        self.rows = [r for r in self.rows if r.get(col) in vals]
+        return self
+
+    def eq(self, col: str, val: Any):
+        self.rows = [r for r in self.rows if r.get(col) == val]
+        return self
+
+    def order(self, col: str, desc: bool = False):
+        self.rows.sort(key=lambda r: r.get(col) or "", reverse=desc)
+        return self
+
+    def range(self, start: int, end: int):
+        self.rows = self.rows[start : end + 1]
+        return self
+
+    def limit(self, count: int):
+        self.rows = self.rows[:count]
+        return self
+
+    def execute(self):
+        self.client.record_query(self.table_name)
+        class Response:
+            def __init__(self, data):
+                self.data = data
+        return Response(self.rows)
+
+
+class MockSupabaseClient:
+    def __init__(self, channels: List[Dict[str, Any]], videos: List[Dict[str, Any]], recs: List[Dict[str, Any]]):
+        self.channels = channels
+        self.videos = videos
+        self.recommendations = recs
+        self.api_cache: Dict[str, Dict[str, Any]] = {}
+        self.query_counts: Dict[str, int] = {}
+
+    def record_query(self, table: str):
+        self.query_counts[table] = self.query_counts.get(table, 0) + 1
+
+    def table(self, table_name: str):
+        if table_name == "channels":
+            return MockSupabaseQuery("channels", self.channels, self)
+        elif table_name == "videos":
+            return MockSupabaseQuery("videos", self.videos, self)
+        elif table_name == "recommendations":
+            return MockSupabaseQuery("recommendations", self.recommendations, self)
+        elif table_name == "api_cache":
+            mock = self
+            class CacheQuery:
+                def __init__(self):
+                    self._key = None
+
+                def select(self, *args, **kwargs):
+                    return self
+
+                def eq(self, col: str, val: Any):
+                    self._key = val
+                    return self
+
+                def execute(self):
+                    mock.record_query("api_cache")
+                    class Resp:
+                        def __init__(self, data):
+                            self.data = data
+                    if self._key in mock.api_cache:
+                        return Resp([mock.api_cache[self._key]])
+                    return Resp([])
+
+                def upsert(self, record: Dict[str, Any]):
+                    mock.api_cache[record["cache_key"]] = record
+                    class UpsertExec:
+                        def execute(self_inner):
+                            return None
+                    return UpsertExec()
+
+            return CacheQuery()
+        raise ValueError(f"Unknown table {table_name}")
+
+
+def test_canonical_cache_key():
+    """F.2 (f): param canonicalisation: channel_ids=B,A and A,B produce the same cache key."""
+    key1 = _canonical_cache_key(["B", "A"], "window", 30, 5, 2, "agreement", 20)
+    key2 = _canonical_cache_key(["A", "B"], "window", 30, 5, 2, "agreement", 20)
+    key3 = _canonical_cache_key("B, A", "window", 30, 5, 2, "agreement", 20)
+    assert key1 == key2 == key3
+    assert key1.startswith("aura_channel_consensus_v1_")
+
+
+def test_api_schema_and_modes(monkeypatch):
+    """F.2 (a): 200 + schema shape for both window and per_channel modes."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch1 = str(uuid.uuid4())
+    ch2 = str(uuid.uuid4())
+
+    mock_db = MockSupabaseClient(
+        channels=[
+            {"channel_id": ch1, "channel_name": "Channel 1", "trust_weight": 1.5, "channel_thumbnail_url": None},
+            {"channel_id": ch2, "channel_name": "Channel 2", "trust_weight": 1.0, "channel_thumbnail_url": None},
+        ],
+        videos=[
+            {"video_id": "v1", "channel_id": ch1, "youtube_video_id": "yt1", "published_at": now.isoformat(), "title": "Vid 1"},
+            {"video_id": "v2", "channel_id": ch2, "youtube_video_id": "yt2", "published_at": now.isoformat(), "title": "Vid 2"},
+        ],
+        recs=[
+            {"ticker": "NVDA", "stock_name": "NVIDIA Corp", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 85.0, "target_price": 180.0, "catalyst_notes": "AI strong", "video_id": "v1"},
+            {"ticker": "NVDA", "stock_name": "NVIDIA Corp", "sentiment": 1, "sentiment_score": 1.5, "conviction_score": 80.0, "target_price": 190.0, "catalyst_notes": "Data center", "video_id": "v2"},
+        ],
+    )
+
+    async def mock_none():
+        return None
+
+    monkeypatch.setattr("app.channel_consensus_routes._get_client", lambda: mock_db)
+    monkeypatch.setattr("app.database._get_client", lambda: mock_db)
+    monkeypatch.setattr("app.channel_consensus_routes.get_latest_extraction_time", mock_none)
+
+    # 1. Window mode
+    resp_window = client.get(f"/api/v1/channel-consensus?channel_ids={ch1},{ch2}&mode=window&days=30")
+    assert resp_window.status_code == 200
+    data_w = resp_window.json()
+    assert "generated_at" in data_w
+    assert data_w["meta"]["mode"] == "window"
+    assert data_w["meta"]["days"] == 30
+    assert data_w["meta"]["videos_per_channel"] is None
+    assert data_w["meta"]["channels_requested"] == 2
+    assert data_w["meta"]["channels_with_data"] == 2
+    assert data_w["meta"]["videos_in_scope"] == 2
+    assert data_w["meta"]["recommendations_in_scope"] == 2
+    assert len(data_w["results"]) == 1
+    res0 = data_w["results"][0]
+    assert res0["ticker"] == "NVDA"
+    assert res0["channel_count"] == 2
+    assert res0["direction"] == "BUY"
+    assert res0["best_source_video"] is not None
+
+    # 2. Per-channel mode
+    resp_pc = client.get(f"/api/v1/channel-consensus?channel_ids={ch1},{ch2}&mode=per_channel&videos_per_channel=5")
+    assert resp_pc.status_code == 200
+    data_pc = resp_pc.json()
+    assert data_pc["meta"]["mode"] == "per_channel"
+    assert data_pc["meta"]["days"] is None
+    assert data_pc["meta"]["videos_per_channel"] == 5
+
+
+def test_api_per_channel_limit(monkeypatch):
+    """F.2 (b): per-channel mode keeps <= N videos per channel (e.g. 10 and 2 videos with N=3 => 3+2 = 5 videos)."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch1 = str(uuid.uuid4())
+    ch2 = str(uuid.uuid4())
+
+    vids = []
+    # 10 videos for ch1
+    for i in range(10):
+        vids.append({
+            "video_id": f"v1_{i}",
+            "channel_id": ch1,
+            "youtube_video_id": f"yt1_{i}",
+            "published_at": (now - timedelta(days=i)).isoformat(),
+            "title": f"Ch1 Vid {i}",
+        })
+    # 2 videos for ch2
+    for i in range(2):
+        vids.append({
+            "video_id": f"v2_{i}",
+            "channel_id": ch2,
+            "youtube_video_id": f"yt2_{i}",
+            "published_at": (now - timedelta(days=i)).isoformat(),
+            "title": f"Ch2 Vid {i}",
+        })
+
+    mock_db = MockSupabaseClient(
+        channels=[
+            {"channel_id": ch1, "channel_name": "Channel 1", "trust_weight": 1.0, "channel_thumbnail_url": None},
+            {"channel_id": ch2, "channel_name": "Channel 2", "trust_weight": 1.0, "channel_thumbnail_url": None},
+        ],
+        videos=vids,
+        recs=[],
+    )
+
+    async def mock_none():
+        return None
+
+    monkeypatch.setattr("app.channel_consensus_routes._get_client", lambda: mock_db)
+    monkeypatch.setattr("app.database._get_client", lambda: mock_db)
+    monkeypatch.setattr("app.channel_consensus_routes.get_latest_extraction_time", mock_none)
+
+    resp = client.get(f"/api/v1/channel-consensus?channel_ids={ch1},{ch2}&mode=per_channel&videos_per_channel=3")
+    assert resp.status_code == 200
+    data = resp.json()
+    # 3 from ch1 + 2 from ch2 = 5 videos in scope
+    assert data["meta"]["videos_in_scope"] == 5
+
+
+def test_api_window_boundary(monkeypatch):
+    """F.2 (c): window mode respects days boundary (video exactly at cutoff included, 1s before excluded)."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    cutoff = now - timedelta(days=30)
+    exact_cutoff_iso = cutoff.isoformat()
+    one_sec_before_iso = (cutoff - timedelta(seconds=1)).isoformat()
+
+    ch1 = str(uuid.uuid4())
+    mock_db = MockSupabaseClient(
+        channels=[{"channel_id": ch1, "channel_name": "Channel 1", "trust_weight": 1.0, "channel_thumbnail_url": None}],
+        videos=[
+            {"video_id": "v_exact", "channel_id": ch1, "youtube_video_id": "yt_exact", "published_at": exact_cutoff_iso, "title": "Exact"},
+            {"video_id": "v_before", "channel_id": ch1, "youtube_video_id": "yt_before", "published_at": one_sec_before_iso, "title": "Before"},
+        ],
+        recs=[],
+    )
+
+    async def mock_none():
+        return None
+
+    monkeypatch.setattr("app.channel_consensus_routes._get_client", lambda: mock_db)
+    monkeypatch.setattr("app.database._get_client", lambda: mock_db)
+    monkeypatch.setattr("app.channel_consensus_routes.get_latest_extraction_time", mock_none)
+
+    # Call calculate_channel_consensus with pinned now
+    import asyncio
+    res = asyncio.run(calculate_channel_consensus([ch1], mode="window", days=30, now=now, client=mock_db))
+    assert res.meta.videos_in_scope == 1
+
+
+def test_api_validation_and_unknown_channel(monkeypatch):
+    """F.2 (d): channel_ids garbage -> 422; unknown id -> 200 with unknown_channel_ids populated and channels_without_data NOT containing it."""
+    # 1. Garbage channel_ids -> 422
+    resp_bad = client.get("/api/v1/channel-consensus?channel_ids=not-a-uuid,garbage")
+    assert resp_bad.status_code == 422
+
+    # 2. Unknown UUID
+    known_id = str(uuid.uuid4())
+    unknown_id = str(uuid.uuid4())
+
+    mock_db = MockSupabaseClient(
+        channels=[
+            {"channel_id": known_id, "channel_name": "Known Channel", "trust_weight": 1.0, "channel_thumbnail_url": None}
+        ],
+        videos=[],
+        recs=[],
+    )
+
+    async def mock_none():
+        return None
+
+    monkeypatch.setattr("app.channel_consensus_routes._get_client", lambda: mock_db)
+    monkeypatch.setattr("app.database._get_client", lambda: mock_db)
+    monkeypatch.setattr("app.channel_consensus_routes.get_latest_extraction_time", mock_none)
+
+    resp_unk = client.get(f"/api/v1/channel-consensus?channel_ids={known_id},{unknown_id}")
+    assert resp_unk.status_code == 200
+    data = resp_unk.json()
+    assert unknown_id in data["meta"]["unknown_channel_ids"]
+    # channels_without_data should contain known_id (since it has 0 videos), but NOT unknown_id
+    without_data_ids = [c["channel_id"] for c in data["meta"]["channels_without_data"]]
+    assert known_id in without_data_ids
+    assert unknown_id not in without_data_ids
+
+
+def test_api_etag_and_304(monkeypatch):
+    """F.2 (e): second identical request serves cache (ETag / If-None-Match -> 304)."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch1 = str(uuid.uuid4())
+    ch2 = str(uuid.uuid4())
+
+    mock_db = MockSupabaseClient(
+        channels=[
+            {"channel_id": ch1, "channel_name": "Channel 1", "trust_weight": 1.0, "channel_thumbnail_url": None},
+            {"channel_id": ch2, "channel_name": "Channel 2", "trust_weight": 1.0, "channel_thumbnail_url": None},
+        ],
+        videos=[
+            {"video_id": "v1", "channel_id": ch1, "youtube_video_id": "yt1", "published_at": now.isoformat(), "title": "Vid 1"},
+        ],
+        recs=[],
+    )
+
+    monkeypatch.setattr("app.channel_consensus_routes._get_client", lambda: mock_db)
+    monkeypatch.setattr("app.database._get_client", lambda: mock_db)
+
+    # First request
+    resp1 = client.get(f"/api/v1/channel-consensus?channel_ids={ch1},{ch2}")
+    assert resp1.status_code == 200
+    etag = resp1.headers.get("ETag")
+    assert etag is not None
+
+    # Check that cache was stored
+    cache_key = _canonical_cache_key([ch1, ch2], "window", 30, 5, 2, "agreement", 20)
+    assert cache_key in mock_db.api_cache
+
+    # Second request with If-None-Match matching ETag -> 304
+    async def mock_extract():
+        return (now - timedelta(hours=1)).isoformat()
+
+    monkeypatch.setattr("app.channel_consensus_routes.get_latest_extraction_time", mock_extract)
+    resp2 = client.get(
+        f"/api/v1/channel-consensus?channel_ids={ch1},{ch2}",
+        headers={"if-none-match": etag},
+    )
+    assert resp2.status_code == 304

@@ -270,6 +270,7 @@ export function Navbar() {
   const allLinks = [
     { href: '/', label: 'Home', icon: DashboardIcon },
     { href: '/today', label: "Today", icon: TodayPlaysIcon },
+    { href: '/consensus', label: 'Consensus', icon: ConsensusIcon },
     { href: '/explore', label: 'Explore', icon: ExploreIcon },
     { href: '/radars', label: 'Radars', icon: RadarsIcon },
     { href: '/channels', label: 'Channels', icon: ChannelsIcon },
@@ -282,6 +283,7 @@ export function Navbar() {
     { href: '/explore', label: 'Explore', icon: ExploreIcon },
   ]
   const mobileMoreLinks: Array<{ href?: string; onClick?: () => void; label: string; icon: any }> = [
+    { href: '/consensus', label: 'Consensus', icon: ConsensusIcon },
     { href: '/radars', label: 'Radars', icon: RadarsIcon },
     { href: '/channels', label: 'Channels', icon: ChannelsIcon },
     { href: '/videos', label: 'Videos', icon: VideosIcon }
@@ -534,6 +536,17 @@ function TodayPlaysIcon({ active }: { active: boolean }) {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" className={`${active ? 'text-[#00D4AA]' : 'text-current'} today-pulse-icon`}>
       <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill={active ? 'currentColor' : 'none'} />
+    </svg>
+  )
+}
+
+function ConsensusIcon({ active }: { active: boolean }) {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" className={active ? 'text-[#00D4AA]' : 'text-current'}>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="9" cy="7" r="4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }

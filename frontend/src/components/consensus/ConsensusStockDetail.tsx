@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { ExternalLink, Video, ChevronRight } from 'lucide-react'
 import { ConsensusStock } from '@/lib/consensus-types'
 import { ChannelAvatar } from '@/components/consensus/ConsensusChannelPicker'
-import { ConvictionMini } from '@/components/TickerRow'
+import { ConvictionMini, getSentimentBadgeClass, getSentimentLabel } from '@/components/TickerRow'
 import { formatRelativeTime } from '@/lib/utils'
 
 interface ConsensusStockDetailProps {
@@ -30,7 +30,7 @@ export function ConsensusStockDetail({ stock }: ConsensusStockDetailProps) {
             <thead>
               <tr className="border-b border-[#1E293B] bg-[#0A0F1A]/70 text-[#64748B] text-[10px] font-[family-name:var(--font-geist-mono)] uppercase tracking-wider">
                 <th className="py-2.5 px-3">Analyst</th>
-                <th className="py-2.5 px-3">Stance</th>
+                <th className="py-2.5 px-3">Call</th>
                 <th className="py-2.5 px-3">Sentiment</th>
                 <th className="py-2.5 px-3">Conviction</th>
                 <th className="py-2.5 px-3 text-right">Calls in Scope</th>
@@ -38,15 +38,10 @@ export function ConsensusStockDetail({ stock }: ConsensusStockDetailProps) {
             </thead>
             <tbody className="divide-y divide-[#1E293B]/40 font-[family-name:var(--font-geist-mono)]">
               {stock.channels.map((ch) => {
-                const stanceBg =
-                  ch.stance === 'agree'
-                    ? 'bg-[#00D4AA]/10 border-[#00D4AA]/30 text-[#00D4AA]'
-                    : ch.stance === 'dissent'
-                      ? 'bg-[#FF4D6A]/10 border-[#FF4D6A]/20 text-[#FF4D6A]'
-                      : 'bg-[#8B95A8]/10 border-[#8B95A8]/20 text-[#8B95A8]'
-
-                const stanceLabel =
-                  ch.stance === 'agree' ? 'Agree' : ch.stance === 'dissent' ? 'Dissent' : 'Neutral'
+                const callTitle =
+                  ch.mention_count > 1
+                    ? `Average of ${ch.mention_count} calls in this window`
+                    : 'Call from the video in this window'
 
                 return (
                   <tr key={ch.channel_id} className="hover:bg-[#141B2D] transition-colors">
@@ -71,8 +66,8 @@ export function ConsensusStockDetail({ stock }: ConsensusStockDetailProps) {
                     </td>
 
                     <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider ${stanceBg}`}>
-                        {stanceLabel}
+                      <span className={getSentimentBadgeClass(ch.sentiment)} title={callTitle}>
+                        {getSentimentLabel(ch.sentiment)}
                       </span>
                     </td>
 

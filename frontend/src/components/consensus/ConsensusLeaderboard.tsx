@@ -26,8 +26,17 @@ export function ConsensusLeaderboard({
     return null
   }
 
+  const rankNote =
+    sort === 'agreement'
+      ? 'Tightest scores first, then more channels. The % is how close the calls are, not how many match.'
+      : 'Highest quality score first, then conviction. A lower agreement % can still rank higher.'
+
   return (
     <div className="w-full min-w-0 max-w-full space-y-4">
+      <p className="px-0.5 text-[11px] leading-relaxed text-[#64748B] font-[family-name:var(--font-geist-mono)]">
+        {rankNote}
+      </p>
+
       {/* ─── Desktop Table View (≥1280px) ─── */}
       <div className="hidden xl:block w-full min-w-0 max-w-full rounded-2xl border border-[#1E293B] bg-[#141B2D]/40 overflow-hidden shadow-2xl">
         <div className="overflow-x-auto w-full min-w-0 max-w-full">
@@ -183,22 +192,22 @@ export function ConsensusLeaderboard({
                             </span>
                           ) : (
                             stock.dissent.map((d) => {
-                              const isBear = d.stance === 'dissent'
+                              const vote = getSentimentLabel(d.sentiment)
+                              const voteTone =
+                                d.sentiment >= 0.5
+                                  ? 'bg-[#00D4AA]/10 border-[#00D4AA]/20 text-[#00D4AA]'
+                                  : d.sentiment <= -0.5
+                                    ? 'bg-[#FF4D6A]/10 border-[#FF4D6A]/20 text-[#FF4D6A]'
+                                    : 'bg-[#8B95A8]/10 border-[#8B95A8]/20 text-[#8B95A8]'
                               return (
                                 <span
                                   key={d.channel_id}
                                   title={d.channel_name}
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] border ${
-                                    isBear
-                                      ? 'bg-[#FF4D6A]/10 border-[#FF4D6A]/20 text-[#FF4D6A]'
-                                      : 'bg-[#8B95A8]/10 border-[#8B95A8]/20 text-[#8B95A8]'
-                                  }`}
-                                  aria-label={`${d.channel_name} ${isBear ? 'dissents' : 'neutral'} with sentiment ${d.sentiment}`}
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] border ${voteTone}`}
+                                  aria-label={`${d.channel_name} ${vote}`}
                                 >
                                   <span className="truncate max-w-[80px] font-sans">{d.channel_name}</span>
-                                  <span className="font-mono">
-                                    {d.sentiment > 0 ? `▲${d.sentiment.toFixed(1)}` : `▼${d.sentiment.toFixed(1)}`}
-                                  </span>
+                                  <span className="font-mono">{vote}</span>
                                 </span>
                               )
                             })
@@ -329,16 +338,25 @@ export function ConsensusLeaderboard({
                         Unanimous across {stock.channel_count} channels
                       </span>
                     ) : (
-                      stock.dissent.slice(0, 2).map((d) => (
-                        <span
-                          key={d.channel_id}
-                          title={d.channel_name}
-                          aria-label={`${d.channel_name} dissents`}
-                          className="text-[10px] font-mono text-[#FF4D6A] px-1.5 py-0.5 rounded bg-[#FF4D6A]/10 border border-[#FF4D6A]/20 truncate max-w-[120px]"
-                        >
-                          {d.channel_name} dissents
-                        </span>
-                      ))
+                      stock.dissent.slice(0, 2).map((d) => {
+                        const vote = getSentimentLabel(d.sentiment)
+                        const voteTone =
+                          d.sentiment >= 0.5
+                            ? 'text-[#00D4AA] bg-[#00D4AA]/10 border-[#00D4AA]/20'
+                            : d.sentiment <= -0.5
+                              ? 'text-[#FF4D6A] bg-[#FF4D6A]/10 border-[#FF4D6A]/20'
+                              : 'text-[#8B95A8] bg-[#8B95A8]/10 border-[#8B95A8]/20'
+                        return (
+                          <span
+                            key={d.channel_id}
+                            title={d.channel_name}
+                            aria-label={`${d.channel_name} ${vote}`}
+                            className={`text-[10px] font-mono px-1.5 py-0.5 rounded border truncate max-w-[140px] ${voteTone}`}
+                          >
+                            {d.channel_name} · {vote}
+                          </span>
+                        )
+                      })
                     )}
                     {stock.dissent.length > 2 && (
                       <span className="text-[10px] font-mono text-[#8B95A8]">

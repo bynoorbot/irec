@@ -538,7 +538,7 @@ function ConsensusContent() {
                       Most agreed
                     </span>
                     <span className="text-[10px] text-[#8B95A8]">
-                      Agreement first — conviction ignored
+                      Closest scores, then more channels
                     </span>
                   </button>
 
@@ -555,7 +555,7 @@ function ConsensusContent() {
                       Better recommendation
                     </span>
                     <span className="text-[10px] text-[#8B95A8]">
-                      Aura score within your selection
+                      Quality score, then conviction
                     </span>
                   </button>
                 </div>

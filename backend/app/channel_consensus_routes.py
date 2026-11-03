@@ -417,7 +417,7 @@ async def calculate_channel_consensus(
     days: int = 30,
     videos_per_channel: int = 5,
     min_channels: int = 2,
-    sort: str = "agreement",
+    sort: str = "quality",
     limit: int = 20,
     now: Optional[datetime] = None,
     client: Optional[Any] = None,
@@ -649,7 +649,7 @@ async def get_channel_consensus(
     days: int = Query(30, ge=1, le=90, description="Window mode: days"),
     videos_per_channel: int = Query(5, ge=1, le=20, description="Per-channel mode: videos per channel"),
     min_channels: int = Query(2, ge=1, description="Minimum channels threshold"),
-    sort: str = Query("agreement", description="Ranking strategy: 'agreement' or 'quality'"),
+    sort: str = Query("quality", description="Ranking strategy: 'quality' or 'agreement'"),
     limit: int = Query(20, ge=1, le=50, description="Max stocks to return"),
 ):
     """Retrieve stock consensus across selected YouTube finance channels."""

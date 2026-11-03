@@ -102,15 +102,7 @@ function ConsensusContent() {
   const [sort, setSort] = useState<ConsensusSort>(() => {
     const urlSort = searchParams?.get('sort') as ConsensusSort | null
     if (urlSort === 'agreement' || urlSort === 'quality') return urlSort
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = sessionStorage.getItem('consensus_sort') as ConsensusSort | null
-        if (saved === 'agreement' || saved === 'quality') return saved
-      } catch {
-        // Ignore
-      }
-    }
-    return 'agreement'
+    return 'quality'
   })
 
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null)
@@ -213,7 +205,6 @@ function ConsensusContent() {
         'consensus_scope',
         JSON.stringify({ mode, days, videosPerChannel })
       )
-      sessionStorage.setItem('consensus_sort', sort)
 
       const p = new URLSearchParams()
       if (selectedIds.length > 0) p.set('channels', selectedIds.join(','))
@@ -222,7 +213,7 @@ function ConsensusContent() {
       if (mode === 'per_channel' && videosPerChannel !== 5) {
         p.set('videos_per_channel', String(videosPerChannel))
       }
-      if (sort !== 'agreement') p.set('sort', sort)
+      if (sort !== 'quality') p.set('sort', sort)
 
       const newUrl = `${window.location.pathname}${p.toString() ? `?${p.toString()}` : ''}`
       window.history.replaceState(null, '', newUrl)
@@ -527,6 +518,23 @@ function ConsensusContent() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
+                    onClick={() => setSort('quality')}
+                    className={`p-3 rounded-xl border text-left flex flex-col gap-1 transition-all min-h-[50px] ${
+                      sort === 'quality'
+                        ? 'bg-[#00D4AA]/15 border-[#00D4AA]/40 text-[#F1F5F9]'
+                        : 'bg-[#0A0F1A] border-[#1E293B] text-[#8B95A8] hover:border-[#1E293B]/80'
+                    }`}
+                  >
+                    <span className={`text-xs font-bold ${sort === 'quality' ? 'text-[#00D4AA]' : 'text-[#C8D1DE]'}`}>
+                      Better recommendation
+                    </span>
+                    <span className="text-[10px] text-[#8B95A8]">
+                      Best shared calls first
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setSort('agreement')}
                     className={`p-3 rounded-xl border text-left flex flex-col gap-1 transition-all min-h-[50px] ${
                       sort === 'agreement'
@@ -539,23 +547,6 @@ function ConsensusContent() {
                     </span>
                     <span className="text-[10px] text-[#8B95A8]">
                       Closest scores, then more channels
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSort('quality')}
-                    className={`p-3 rounded-xl border text-left flex flex-col gap-1 transition-all min-h-[50px] ${
-                      sort === 'quality'
-                        ? 'bg-[#00D4AA]/15 border-[#00D4AA]/40 text-[#F1F5F9]'
-                        : 'bg-[#0A0F1A] border-[#1E293B] text-[#8B95A8] hover:border-[#1E293B]/80'
-                    }`}
-                  >
-                    <span className={`text-xs font-bold ${sort === 'quality' ? 'text-[#00D4AA]' : 'text-[#C8D1DE]'}`}>
-                      Better recommendation
-                    </span>
-                    <span className="text-[10px] text-[#8B95A8]">
-                      Quality score, then conviction
                     </span>
                   </button>
                 </div>

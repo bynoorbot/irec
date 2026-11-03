@@ -29,7 +29,7 @@ export function ConsensusLeaderboard({
   const rankNote =
     sort === 'agreement'
       ? 'Tightest scores first, then more channels. The % is how close the calls are, not how many match.'
-      : 'Highest quality score first, then conviction. A lower agreement % can still rank higher.'
+      : 'Best calls they share come first. Strength, agreement, conviction, and recency all count.'
 
   return (
     <div className="w-full min-w-0 max-w-full space-y-4">

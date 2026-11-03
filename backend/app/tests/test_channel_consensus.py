@@ -650,7 +650,7 @@ def test_api_etag_and_304(monkeypatch):
     assert etag is not None
 
     # Check that cache was stored
-    cache_key = _canonical_cache_key([ch1, ch2], "window", 30, 5, 2, "agreement", 20)
+    cache_key = _canonical_cache_key([ch1, ch2], "window", 30, 5, 2, "quality", 20)
     assert cache_key in mock_db.api_cache
 
     # Second request with If-None-Match matching ETag -> 304

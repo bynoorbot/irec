@@ -113,7 +113,31 @@ def _canonical_cache_key(
     sorted_ids = sorted(cids)
     md5_hash = hashlib.md5(",".join(sorted_ids).encode("utf-8")).hexdigest()[:12]
     scope_val = days if mode == "window" else videos_per_channel
-    return f"aura_channel_consensus_v1_{md5_hash}_{mode}_{scope_val}_{min_channels}_{sort}_{limit}"
+    return f"aura_channel_consensus_v2_{md5_hash}_{mode}_{scope_val}_{min_channels}_{sort}_{limit}"
+
+
+def _call_side_rank(sentiment: float) -> int:
+    """Same cutoffs as the sentiment badge: buy, neutral, sell."""
+    if sentiment >= 0.5:
+        return 0
+    if sentiment <= -0.5:
+        return 2
+    return 1
+
+
+def consensus_rank_key(stock: ConsensusStock, sort: str):
+    """Buys, then neutrals, then sells. Sides are never interleaved."""
+    side = _call_side_rank(stock.consensus_sentiment)
+    if sort == "quality":
+        return (side, -stock.quality_score, -stock.avg_conviction, -stock.agreement_pct, stock.ticker)
+    return (
+        side,
+        -stock.agreement_pct,
+        -stock.channel_count,
+        -abs(stock.consensus_sentiment),
+        -stock.avg_conviction,
+        stock.ticker,
+    )
 
 
 def compute_consensus_for_ticker(
@@ -605,17 +629,8 @@ async def calculate_channel_consensus(
         if stock is not None:
             computed_stocks.append(stock)
 
-    # Rank results (Spec §C.5)
-    if sort == "quality":
-        # Better recommendation: quality_score desc, avg_conviction desc, agreement_pct desc, ticker asc
-        computed_stocks.sort(
-            key=lambda s: (-s.quality_score, -s.avg_conviction, -s.agreement_pct, s.ticker)
-        )
-    else:
-        # Most agreed-on: agreement_pct desc, channel_count desc, |consensus_sentiment| desc, avg_conviction desc, ticker asc
-        computed_stocks.sort(
-            key=lambda s: (-s.agreement_pct, -s.channel_count, -abs(s.consensus_sentiment), -s.avg_conviction, s.ticker)
-        )
+    # Buys, then neutrals, then sells. Within a side, rank by the selected objective.
+    computed_stocks.sort(key=lambda s: consensus_rank_key(s, sort))
 
     results = computed_stocks[:limit]
 

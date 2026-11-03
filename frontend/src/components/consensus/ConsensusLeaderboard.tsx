@@ -28,8 +28,23 @@ export function ConsensusLeaderboard({
 
   const rankNote =
     sort === 'agreement'
-      ? 'Tightest scores first, then more channels. The % is how close the calls are, not how many match.'
-      : 'Best calls they share come first. Strength, agreement, conviction, and recency all count.'
+      ? 'Buys, then neutrals, then sells. Inside each, tightest scores first. The % is how close the calls are.'
+      : 'Buys, then neutrals, then sells. Inside each, the best shared calls come first.'
+
+  const sections = (['buy', 'neutral', 'sell'] as const)
+    .map((side) => ({
+      side,
+      label: side === 'buy' ? 'Buys' : side === 'neutral' ? 'Neutral' : 'Sells',
+      className:
+        side === 'buy' ? 'text-[#00D4AA]' : side === 'sell' ? 'text-[#FF4D6A]' : 'text-[#8B95A8]',
+      stocks: results.filter((stock) => {
+        if (side === 'buy') return stock.consensus_sentiment >= 0.5
+        if (side === 'sell') return stock.consensus_sentiment <= -0.5
+        return stock.consensus_sentiment > -0.5 && stock.consensus_sentiment < 0.5
+      }),
+    }))
+    .filter((section) => section.stocks.length > 0)
+  const showSides = sections.length > 1
 
   return (
     <div className="w-full min-w-0 max-w-full space-y-4">
@@ -68,7 +83,20 @@ export function ConsensusLeaderboard({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1E293B]/50 text-[#C8D1DE]">
-              {results.map((stock, idx) => {
+              {sections.map((section) => (
+                <React.Fragment key={section.side}>
+                  {showSides && (
+                    <tr className="bg-[#0A0F1A]/80">
+                      <td
+                        colSpan={10}
+                        className={`px-4 py-2 text-[10px] font-bold uppercase tracking-wider ${section.className}`}
+                      >
+                        {section.label}
+                        <span className="ml-2 font-normal text-[#64748B]">{section.stocks.length}</span>
+                      </td>
+                    </tr>
+                  )}
+                  {section.stocks.map((stock, idx) => {
                 const isExpanded = expandedTicker === stock.ticker
                 const isAgreementPrimary = sort === 'agreement'
                 const isQualityPrimary = sort === 'quality'
@@ -237,7 +265,9 @@ export function ConsensusLeaderboard({
                     )}
                   </React.Fragment>
                 )
-              })}
+                  })}
+                </React.Fragment>
+              ))}
             </tbody>
           </table>
         </div>
@@ -245,7 +275,15 @@ export function ConsensusLeaderboard({
 
       {/* ─── Mobile/Tablet Card List (<1280px) ─── */}
       <div className="xl:hidden flex flex-col gap-3 w-full min-w-0 max-w-full">
-        {results.map((stock, idx) => {
+        {sections.map((section) => (
+          <React.Fragment key={section.side}>
+            {showSides && (
+              <div className={`px-0.5 text-[10px] font-bold uppercase tracking-wider ${section.className}`}>
+                {section.label}
+                <span className="ml-2 font-normal text-[#64748B]">{section.stocks.length}</span>
+              </div>
+            )}
+            {section.stocks.map((stock, idx) => {
           const isExpanded = expandedTicker === stock.ticker
           const directionColor = stock.direction === 'BUY' ? 'text-[#00D4AA]' : 'text-[#FF4D6A]'
 
@@ -380,7 +418,9 @@ export function ConsensusLeaderboard({
               )}
             </div>
           )
-        })}
+            })}
+          </React.Fragment>
+        ))}
       </div>
     </div>
   )

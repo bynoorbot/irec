@@ -12,6 +12,7 @@ from app.main import app
 from app.channel_consensus_routes import (
     compute_consensus_for_ticker,
     calculate_channel_consensus,
+    consensus_rank_key,
     _canonical_cache_key,
     ConsensusStock,
 )
@@ -274,18 +275,51 @@ def test_ranking_difference():
     assert stock_y.agreement_pct == 75
 
     # Check ranking under sort=agreement
-    ranked_by_agreement = sorted(
-        [stock_x, stock_y],
-        key=lambda s: (-s.agreement_pct, -s.channel_count, -abs(s.consensus_sentiment), -s.avg_conviction, s.ticker),
-    )
+    ranked_by_agreement = sorted([stock_x, stock_y], key=lambda s: consensus_rank_key(s, "agreement"))
     assert ranked_by_agreement[0].ticker == "STKX"
 
     # Check ranking under sort=quality
-    ranked_by_quality = sorted(
-        [stock_x, stock_y],
-        key=lambda s: (-s.quality_score, -s.avg_conviction, -s.agreement_pct, s.ticker),
-    )
+    ranked_by_quality = sorted([stock_x, stock_y], key=lambda s: consensus_rank_key(s, "quality"))
     assert ranked_by_quality[0].ticker == "STKY"
+
+
+def test_buys_rank_before_sells_even_when_the_sell_scores_higher():
+    """A strong sell never slots between buys. Sides are separate orders."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    fresh = now.isoformat()
+    stale = (now - timedelta(days=25)).isoformat()
+    ch_map = {
+        "c1": {"channel_name": "Channel 1", "trust_weight": 1.0},
+        "c2": {"channel_name": "Channel 2", "trust_weight": 1.0},
+    }
+    buy = compute_consensus_for_ticker(
+        "WEAK",
+        [
+            {"ticker": "WEAK", "channel_id": "c1", "sentiment": 0.6, "sentiment_score": 0.6, "conviction_score": 40.0, "published_at": stale},
+            {"ticker": "WEAK", "channel_id": "c2", "sentiment": 0.6, "sentiment_score": 0.6, "conviction_score": 40.0, "published_at": stale},
+        ],
+        ch_map,
+        now,
+        min_channels=2,
+    )
+    sell = compute_consensus_for_ticker(
+        "STRONG",
+        [
+            {"ticker": "STRONG", "channel_id": "c1", "sentiment": -2, "sentiment_score": -2.0, "conviction_score": 95.0, "published_at": fresh},
+            {"ticker": "STRONG", "channel_id": "c2", "sentiment": -2, "sentiment_score": -2.0, "conviction_score": 95.0, "published_at": fresh},
+        ],
+        ch_map,
+        now,
+        min_channels=2,
+    )
+    assert buy is not None and sell is not None
+    assert buy.consensus_sentiment >= 0.5
+    assert sell.consensus_sentiment <= -0.5
+    assert sell.quality_score > buy.quality_score
+
+    for sort in ("quality", "agreement"):
+        ranked = sorted([sell, buy], key=lambda s: consensus_rank_key(s, sort))
+        assert [s.ticker for s in ranked] == ["WEAK", "STRONG"]
 
 
 def test_tie_breaking():
@@ -307,10 +341,7 @@ def test_tie_breaking():
     stock_a = compute_consensus_for_ticker("AAA", recs_a, ch_map, now, min_channels=2)
     assert stock_b is not None and stock_a is not None
 
-    ranked = sorted(
-        [stock_b, stock_a],
-        key=lambda s: (-s.agreement_pct, -s.channel_count, -abs(s.consensus_sentiment), -s.avg_conviction, s.ticker),
-    )
+    ranked = sorted([stock_b, stock_a], key=lambda s: consensus_rank_key(s, "agreement"))
     assert ranked[0].ticker == "AAA"
     assert ranked[1].ticker == "BBB"
 
@@ -450,7 +481,7 @@ def test_canonical_cache_key():
     key2 = _canonical_cache_key(["A", "B"], "window", 30, 5, 2, "agreement", 20)
     key3 = _canonical_cache_key("B, A", "window", 30, 5, 2, "agreement", 20)
     assert key1 == key2 == key3
-    assert key1.startswith("aura_channel_consensus_v1_")
+    assert key1.startswith("aura_channel_consensus_v2_")
 
 
 def test_api_schema_and_modes(monkeypatch):

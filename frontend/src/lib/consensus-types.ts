@@ -73,7 +73,10 @@ export interface ChannelPickerItem {
   trust_weight: number
   channel_thumbnail_url: string | null
   youtube_channel_id: string | null
+  latest_video_date?: string | null
 }
+
+export type ChannelPickerSortOption = 'recent' | 'trust' | 'alpha'
 
 export interface ConsensusQueryParams {
   channel_ids: string[]

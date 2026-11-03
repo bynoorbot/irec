@@ -111,18 +111,75 @@ function ConsensusContent() {
   // Debounce ref
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null)
 
-  // ─── 1. Load Channels from Supabase ───
+  // ─── 1. Load Channels (Backend profiles with Supabase fallback) ───
   useEffect(() => {
     async function loadChannels() {
+      // 1. First attempt: fetch from cached backend channels profiles (includes latest_video_date)
+      try {
+        const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+        const res = await fetch(`${backendUrl}/api/v1/channels/profiles`)
+        if (res.ok) {
+          const json = await res.json()
+          if (json.profiles && Array.isArray(json.profiles) && json.profiles.length > 0) {
+            setChannels(
+              json.profiles.map((p: {
+                channel_id: string
+                channel_name: string
+                trust_weight: number
+                channel_thumbnail_url: string | null
+                youtube_channel_id: string | null
+                latest_video_date?: string | null
+              }) => ({
+                channel_id: p.channel_id,
+                channel_name: p.channel_name,
+                trust_weight: Number(p.trust_weight) || 1.0,
+                channel_thumbnail_url: p.channel_thumbnail_url || null,
+                youtube_channel_id: p.youtube_channel_id || null,
+                latest_video_date: p.latest_video_date || null,
+              }))
+            )
+            return
+          }
+        }
+      } catch {
+        // Fallback to Supabase direct query
+      }
+
+      // 2. Fallback: Supabase direct query + latest videos for recency
       try {
         const supabase = createClient()
-        const { data: rows, error: err } = await supabase
-          .from('channels')
-          .select('channel_id, channel_name, trust_weight, created_at, channel_thumbnail_url, youtube_channel_id')
-          .order('channel_name', { ascending: true })
+        const [channelsRes, videosRes] = await Promise.all([
+          supabase
+            .from('channels')
+            .select('channel_id, channel_name, trust_weight, created_at, channel_thumbnail_url, youtube_channel_id')
+            .order('channel_name', { ascending: true }),
+          supabase
+            .from('videos')
+            .select('channel_id, published_at')
+            .order('published_at', { ascending: false })
+            .limit(300),
+        ])
 
-        if (!err && rows) {
-          setChannels(rows)
+        if (!channelsRes.error && channelsRes.data) {
+          const latestVideoMap = new Map<string, string>()
+          if (videosRes.data) {
+            for (const v of videosRes.data) {
+              if (v.channel_id && v.published_at && !latestVideoMap.has(v.channel_id)) {
+                latestVideoMap.set(v.channel_id, v.published_at)
+              }
+            }
+          }
+
+          setChannels(
+            channelsRes.data.map((c) => ({
+              channel_id: c.channel_id,
+              channel_name: c.channel_name,
+              trust_weight: Number(c.trust_weight) || 1.0,
+              channel_thumbnail_url: c.channel_thumbnail_url || null,
+              youtube_channel_id: c.youtube_channel_id || null,
+              latest_video_date: latestVideoMap.get(c.channel_id) || null,
+            }))
+          )
         }
       } catch (e) {
         console.error('Failed to load channels for consensus picker:', e)

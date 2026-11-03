@@ -2,8 +2,9 @@
 /* eslint-disable @next/next/no-img-element */
 
 import React, { useState, useMemo } from 'react'
-import { Search, X, Users } from 'lucide-react'
-import { ChannelPickerItem } from '@/lib/consensus-types'
+import { Search, X, Users, Clock, Shield, ArrowDownAZ } from 'lucide-react'
+import { ChannelPickerItem, ChannelPickerSortOption } from '@/lib/consensus-types'
+import { formatRelativeTime } from '@/lib/utils'
 import {
   Sheet,
   SheetContent,
@@ -24,6 +25,17 @@ export function getAvatarColor(channelId: string): string {
   if (!channelId) return AVATAR_COLORS[0]
   const code = channelId.charCodeAt(0) + channelId.charCodeAt(channelId.length - 1)
   return AVATAR_COLORS[Math.abs(code) % AVATAR_COLORS.length]
+}
+
+function formatChannelRecency(dateStr?: string | null): string | null {
+  if (!dateStr) return null
+  try {
+    const d = new Date(dateStr)
+    if (isNaN(d.getTime())) return null
+    return formatRelativeTime(dateStr)
+  } catch {
+    return null
+  }
 }
 
 export function ChannelAvatar({
@@ -84,15 +96,82 @@ export function ConsensusChannelPicker({
   channelsWithoutData = new Set(),
 }: ConsensusChannelPickerProps) {
   const [search, setSearch] = useState('')
+  const [sortBy, setSortBy] = useState<ChannelPickerSortOption>('recent')
   const [sheetOpen, setSheetOpen] = useState(false)
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
 
   const filteredChannels = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return channels
-    return channels.filter((c) => c.channel_name.toLowerCase().includes(q))
-  }, [channels, search])
+    const list = q
+      ? channels.filter((c) => c.channel_name.toLowerCase().includes(q))
+      : [...channels]
+
+    return list.sort((a, b) => {
+      if (sortBy === 'recent') {
+        const dateA = a.latest_video_date ? new Date(a.latest_video_date).getTime() : 0
+        const dateB = b.latest_video_date ? new Date(b.latest_video_date).getTime() : 0
+        if (dateB !== dateA) return dateB - dateA
+        if (b.trust_weight !== a.trust_weight) return b.trust_weight - a.trust_weight
+        return a.channel_name.localeCompare(b.channel_name)
+      }
+      if (sortBy === 'trust') {
+        if (b.trust_weight !== a.trust_weight) return b.trust_weight - a.trust_weight
+        const dateA = a.latest_video_date ? new Date(a.latest_video_date).getTime() : 0
+        const dateB = b.latest_video_date ? new Date(b.latest_video_date).getTime() : 0
+        if (dateB !== dateA) return dateB - dateA
+        return a.channel_name.localeCompare(b.channel_name)
+      }
+      // 'alpha'
+      return a.channel_name.localeCompare(b.channel_name)
+    })
+  }, [channels, search, sortBy])
+
+  const renderSortControls = () => (
+    <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#0A0F1A] border border-[#1E293B] text-[11px] font-[family-name:var(--font-geist-mono)]">
+      <button
+        type="button"
+        onClick={() => setSortBy('recent')}
+        className={`flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg transition-all min-h-[30px] ${
+          sortBy === 'recent'
+            ? 'bg-[#00D4AA]/15 text-[#00D4AA] font-bold border border-[#00D4AA]/40 shadow-sm'
+            : 'text-[#8B95A8] hover:text-[#F1F5F9] border border-transparent'
+        }`}
+        title="Sort by latest video uploads"
+      >
+        <Clock className="w-3 h-3 shrink-0" />
+        <span>Recent</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setSortBy('trust')}
+        className={`flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg transition-all min-h-[30px] ${
+          sortBy === 'trust'
+            ? 'bg-[#00D4AA]/15 text-[#00D4AA] font-bold border border-[#00D4AA]/40 shadow-sm'
+            : 'text-[#8B95A8] hover:text-[#F1F5F9] border border-transparent'
+        }`}
+        title="Sort by highest trust weight"
+      >
+        <Shield className="w-3 h-3 shrink-0" />
+        <span>Trust</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setSortBy('alpha')}
+        className={`flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg transition-all min-h-[30px] ${
+          sortBy === 'alpha'
+            ? 'bg-[#00D4AA]/15 text-[#00D4AA] font-bold border border-[#00D4AA]/40 shadow-sm'
+            : 'text-[#8B95A8] hover:text-[#F1F5F9] border border-transparent'
+        }`}
+        title="Sort alphabetically (A to Z)"
+      >
+        <ArrowDownAZ className="w-3 h-3 shrink-0" />
+        <span>A – Z</span>
+      </button>
+    </div>
+  )
 
   const renderChannelList = () => (
     <div className="flex flex-col gap-1.5 max-h-64 md:max-h-64 overflow-y-auto pr-1">
@@ -104,6 +183,7 @@ export function ConsensusChannelPicker({
         filteredChannels.map((c) => {
           const isSelected = selectedSet.has(c.channel_id)
           const hasNoData = channelsWithoutData.has(c.channel_id)
+          const recency = formatChannelRecency(c.latest_video_date)
 
           return (
             <label
@@ -132,9 +212,15 @@ export function ConsensusChannelPicker({
                       </span>
                     )}
                   </div>
-                  <span className="text-[10px] font-[family-name:var(--font-geist-mono)] text-[#8B95A8]">
-                    {c.trust_weight ? Number(c.trust_weight).toFixed(1) : '1.0'}× Trust
-                  </span>
+                  <div className="flex items-center gap-1.5 text-[10px] font-[family-name:var(--font-geist-mono)] text-[#8B95A8]">
+                    <span>{c.trust_weight ? Number(c.trust_weight).toFixed(1) : '1.0'}× Trust</span>
+                    {recency && (
+                      <>
+                        <span className="text-[#334155]">•</span>
+                        <span className="text-[#64748B]">{recency}</span>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -196,10 +282,23 @@ export function ConsensusChannelPicker({
             placeholder="Search channels..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-[#0A0F1A] border border-[#1E293B] text-xs text-[#F1F5F9] placeholder-[#475569] focus:outline-none focus:border-[#00D4AA]/50 font-[family-name:var(--font-geist-mono)]"
+            className="w-full pl-9 pr-8 py-1.5 rounded-xl bg-[#0A0F1A] border border-[#1E293B] text-xs text-[#F1F5F9] placeholder-[#475569] focus:outline-none focus:border-[#00D4AA]/50 font-[family-name:var(--font-geist-mono)]"
             aria-label="Filter channels by name"
           />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#F1F5F9] p-0.5"
+              aria-label="Clear search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
+
+        {/* Sort Controls */}
+        {renderSortControls()}
 
         {/* Channels List */}
         {renderChannelList()}
@@ -256,9 +355,23 @@ export function ConsensusChannelPicker({
                   placeholder="Search channels..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#0A0F1A] border border-[#1E293B] text-xs text-[#F1F5F9] placeholder-[#475569] focus:outline-none focus:border-[#00D4AA]/50 font-mono"
+                  className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#0A0F1A] border border-[#1E293B] text-xs text-[#F1F5F9] placeholder-[#475569] focus:outline-none focus:border-[#00D4AA]/50 font-mono"
                   aria-label="Filter channels by name"
                 />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#F1F5F9] p-0.5"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="mb-3">
+                {renderSortControls()}
               </div>
 
               <div className="flex-1 overflow-y-auto">

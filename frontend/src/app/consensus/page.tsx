@@ -14,11 +14,23 @@ import {
 import { ConsensusChannelPicker } from '@/components/consensus/ConsensusChannelPicker'
 import { ConsensusLeaderboard } from '@/components/consensus/ConsensusLeaderboard'
 
+function getConsensusBackendUrl(): string {
+  const url = process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL
+  if (url && !url.includes('localhost') && !url.includes('127.0.0.1')) {
+    return url.replace(/\/$/, '')
+  }
+  if (typeof window !== 'undefined' && !window.location.hostname.includes('localhost') && !window.location.hostname.includes('127.0.0.1')) {
+    return 'https://irec-backend-f5xyrqhyjq-uc.a.run.app'
+  }
+  return (url || 'http://localhost:8000').replace(/\/$/, '')
+}
+
 function ConsensusContent() {
   const searchParams = useSearchParams()
 
   // ─── State ───
   const [channels, setChannels] = useState<ChannelPickerItem[]>([])
+  const [channelsLoading, setChannelsLoading] = useState<boolean>(true)
 
   // Selection & Controls (Initialized lazily from URL or sessionStorage; URL wins)
   const [selectedIds, setSelectedIds] = useState<string[]>(() => {
@@ -114,9 +126,11 @@ function ConsensusContent() {
   // ─── 1. Load Channels (Backend profiles with Supabase fallback) ───
   useEffect(() => {
     async function loadChannels() {
+      setChannelsLoading(true)
+      const backendUrl = getConsensusBackendUrl()
+
       // 1. First attempt: fetch from cached backend channels profiles (includes latest_video_date)
       try {
-        const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
         const res = await fetch(`${backendUrl}/api/v1/channels/profiles`)
         if (res.ok) {
           const json = await res.json()
@@ -138,6 +152,7 @@ function ConsensusContent() {
                 latest_video_date: p.latest_video_date || null,
               }))
             )
+            setChannelsLoading(false)
             return
           }
         }
@@ -183,6 +198,8 @@ function ConsensusContent() {
         }
       } catch (e) {
         console.error('Failed to load channels for consensus picker:', e)
+      } finally {
+        setChannelsLoading(false)
       }
     }
     loadChannels()
@@ -234,8 +251,10 @@ function ConsensusContent() {
       setLoading(true)
       setError(null)
 
+      const safeChannelIds = channelIdsToFetch.slice(0, 100)
+
       const queryStr = buildConsensusQuery({
-        channel_ids: channelIdsToFetch,
+        channel_ids: safeChannelIds,
         mode: modeToFetch,
         days: daysToFetch,
         videos_per_channel: vpcToFetch,
@@ -260,7 +279,7 @@ function ConsensusContent() {
         // Ignore cache parse error
       }
 
-      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000'
+      const backendUrl = getConsensusBackendUrl()
       const headers: Record<string, string> = {}
       if (cachedEtag) {
         headers['If-None-Match'] = cachedEtag
@@ -280,7 +299,16 @@ function ConsensusContent() {
         }
 
         if (!res.ok) {
-          throw new Error(`Server returned HTTP ${res.status}`)
+          let errorMsg = `Server returned HTTP ${res.status}`
+          try {
+            const errJson = await res.json()
+            if (errJson?.detail) {
+              errorMsg = typeof errJson.detail === 'string' ? errJson.detail : JSON.stringify(errJson.detail)
+            }
+          } catch {
+            // Non-JSON response
+          }
+          throw new Error(errorMsg)
         }
 
         const json: ChannelConsensusResponse = await res.json()
@@ -301,6 +329,7 @@ function ConsensusContent() {
         }
       } catch (err: unknown) {
         if (!activeRef.current) return
+        if (err instanceof DOMException && err.name === 'AbortError') return
         console.error('Channel consensus fetch failed:', err)
         setError(err instanceof Error ? err.message : 'Failed to calculate channel consensus')
         setLoading(false)
@@ -336,7 +365,7 @@ function ConsensusContent() {
   }
 
   const handleSelectAll = () => {
-    setSelectedIds(channels.map((c) => c.channel_id))
+    setSelectedIds(channels.slice(0, 50).map((c) => c.channel_id))
   }
 
   const handleSelectNone = () => {
@@ -393,6 +422,7 @@ function ConsensusContent() {
                 onSelectAll={handleSelectAll}
                 onSelectNone={handleSelectNone}
                 channelsWithoutData={channelsWithoutDataSet}
+                loading={channelsLoading}
               />
             </div>
 
@@ -582,13 +612,17 @@ function ConsensusContent() {
                 Channel Consensus checks overlap across two or more independent creators. Pick your favourite voices above to run the consensus engine.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleSelectAll}
-              className="px-4 py-2.5 rounded-xl bg-[#00D4AA]/15 border border-[#00D4AA]/40 text-xs font-bold text-[#00D4AA] hover:bg-[#00D4AA]/25 transition-all min-h-[44px]"
-            >
-              Select all tracked channels ({channels.length})
-            </button>
+            {channelsLoading ? (
+              <div className="h-10 w-52 rounded-xl bg-[#1E293B] animate-pulse" />
+            ) : (
+              <button
+                type="button"
+                onClick={handleSelectAll}
+                className="px-4 py-2.5 rounded-xl bg-[#00D4AA]/15 border border-[#00D4AA]/40 text-xs font-bold text-[#00D4AA] hover:bg-[#00D4AA]/25 transition-all min-h-[44px]"
+              >
+                Select all tracked channels ({channels.length})
+              </button>
+            )}
           </div>
         ) : loading ? (
           /* 2. Loading State (Skeletons) */
@@ -619,7 +653,7 @@ function ConsensusContent() {
             <div className="space-y-1">
               <h3 className="text-lg font-bold text-[#F1F5F9] font-mono">Off-grid Node</h3>
               <p className="text-xs text-[#8B95A8] max-w-sm">
-                Unable to compute consensus across the selected channels right now.
+                {error || 'Unable to compute consensus across the selected channels right now.'}
               </p>
             </div>
             <button

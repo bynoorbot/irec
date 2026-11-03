@@ -644,7 +644,7 @@ async def calculate_channel_consensus(
 async def get_channel_consensus(
     request: Request,
     response: Response,
-    channel_ids: str = Query(..., description="Comma-separated UUIDs (1-20)"),
+    channel_ids: str = Query(..., description="Comma-separated UUIDs (1-100)"),
     mode: str = Query("window", description="Scope selector: 'window' or 'per_channel'"),
     days: int = Query(30, ge=1, le=90, description="Window mode: days"),
     videos_per_channel: int = Query(5, ge=1, le=20, description="Per-channel mode: videos per channel"),
@@ -667,10 +667,10 @@ async def get_channel_consensus(
 
     # 2. Parse and validate channel_ids
     raw_ids = [c.strip() for c in channel_ids.split(",") if c.strip()]
-    if not raw_ids or len(raw_ids) > 20:
+    if not raw_ids or len(raw_ids) > 100:
         raise HTTPException(
             status_code=422,
-            detail="Invalid channel_ids: must provide between 1 and 20 comma-separated UUIDs",
+            detail="Invalid channel_ids: must provide between 1 and 100 comma-separated UUIDs",
         )
 
     parsed_uuids: List[str] = []

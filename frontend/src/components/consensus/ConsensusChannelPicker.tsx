@@ -85,6 +85,7 @@ interface ConsensusChannelPickerProps {
   onSelectAll: () => void
   onSelectNone: () => void
   channelsWithoutData?: Set<string>
+  loading?: boolean
 }
 
 export function ConsensusChannelPicker({
@@ -94,6 +95,7 @@ export function ConsensusChannelPicker({
   onSelectAll,
   onSelectNone,
   channelsWithoutData = new Set(),
+  loading = false,
 }: ConsensusChannelPickerProps) {
   const [search, setSearch] = useState('')
   const [sortBy, setSortBy] = useState<ChannelPickerSortOption>('recent')
@@ -173,14 +175,42 @@ export function ConsensusChannelPicker({
     </div>
   )
 
-  const renderChannelList = () => (
+  const renderLoadingSkeletons = () => (
     <div className="flex flex-col gap-1.5 max-h-64 md:max-h-64 overflow-y-auto pr-1">
-      {filteredChannels.length === 0 ? (
+      {[1, 2, 3, 4, 5].map((i) => (
+        <div
+          key={i}
+          className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl border border-[#1E293B]/60 bg-[#0A0F1A]/50 min-h-[44px] animate-pulse"
+        >
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-[26px] h-[26px] rounded-full bg-[#1E293B] shrink-0" />
+            <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+              <div className="h-3 rounded bg-[#1E293B] w-28" />
+              <div className="h-2 rounded bg-[#1E293B]/60 w-16" />
+            </div>
+          </div>
+          <div className="w-4 h-4 rounded bg-[#1E293B]/80 shrink-0" />
+        </div>
+      ))}
+    </div>
+  )
+
+  const renderChannelList = () => {
+    if (loading || (channels.length === 0 && !search.trim())) {
+      return renderLoadingSkeletons()
+    }
+
+    if (filteredChannels.length === 0) {
+      return (
         <div className="py-6 text-center text-xs text-[#8B95A8] font-[family-name:var(--font-geist-mono)]">
           No channels match &ldquo;{search}&rdquo;
         </div>
-      ) : (
-        filteredChannels.map((c) => {
+      )
+    }
+
+    return (
+      <div className="flex flex-col gap-1.5 max-h-64 md:max-h-64 overflow-y-auto pr-1">
+        {filteredChannels.map((c) => {
           const isSelected = selectedSet.has(c.channel_id)
           const hasNoData = channelsWithoutData.has(c.channel_id)
           const recency = formatChannelRecency(c.latest_video_date)
@@ -233,10 +263,10 @@ export function ConsensusChannelPicker({
               />
             </label>
           )
-        })
-      )}
-    </div>
-  )
+        })}
+      </div>
+    )
+  }
 
   return (
     <div className="w-full">

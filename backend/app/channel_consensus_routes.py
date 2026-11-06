@@ -10,7 +10,7 @@ import math
 import statistics
 import uuid
 from datetime import datetime, timezone, timedelta
-from typing import Optional, List, Dict, Any, Sequence
+from typing import Optional, List, Dict, Any, Sequence, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
@@ -50,6 +50,9 @@ class ConsensusBestVideo(BaseModel):
     title: str
 
 
+CallTier = Literal["strong_buy", "buy", "neutral", "sell", "strong_sell"]
+
+
 class ConsensusStock(BaseModel):
     ticker: str
     stock_name: str
@@ -57,6 +60,8 @@ class ConsensusStock(BaseModel):
     channel_count: int
     mention_count: int
     consensus_sentiment: float
+    net_call_score: float
+    call_tier: CallTier  # "strong_buy" | "buy" | "neutral" | "sell" | "strong_sell"
     avg_conviction: float
     agreement_pct: int
     quality_score: int
@@ -113,28 +118,47 @@ def _canonical_cache_key(
     sorted_ids = sorted(cids)
     md5_hash = hashlib.md5(",".join(sorted_ids).encode("utf-8")).hexdigest()[:12]
     scope_val = days if mode == "window" else videos_per_channel
-    return f"aura_channel_consensus_v2_{md5_hash}_{mode}_{scope_val}_{min_channels}_{sort}_{limit}"
+    return f"aura_channel_consensus_v3_{md5_hash}_{mode}_{scope_val}_{min_channels}_{sort}_{limit}"
 
 
-def _call_side_rank(sentiment: float) -> int:
-    """Same cutoffs as the sentiment badge: buy, neutral, sell."""
-    if sentiment >= 0.5:
-        return 0
-    if sentiment <= -0.5:
-        return 2
-    return 1
+_CALL_TIER_RANK: Dict[CallTier, int] = {
+    "strong_buy": 0, "buy": 1, "neutral": 2, "sell": 3, "strong_sell": 4,
+}
+
+def _tier_for_score(net_call_score: float) -> CallTier:
+    """Five bands, same cutoffs as the sentiment badge (TickerRow)."""
+    if net_call_score >= 1.5: return "strong_buy"
+    if net_call_score >= 0.5: return "buy"
+    if net_call_score > -0.5: return "neutral"
+    if net_call_score > -1.5: return "sell"
+    return "strong_sell"
+
+def _call_tier_rank(tier: CallTier) -> int:
+    return _CALL_TIER_RANK[tier]
+
+
+def _net_call_score(channel_calls: Sequence[tuple[float, float]]) -> float:
+    """Trust-weighted mean of per-channel calls (s_c, w_c). Equal opposing calls cancel."""
+    total_weight = sum(w for _, w in channel_calls)
+    if total_weight > 0:
+        raw = sum(s * w for s, w in channel_calls) / total_weight
+    elif channel_calls:
+        raw = sum(s for s, _ in channel_calls) / len(channel_calls)
+    else:
+        raw = 0.0
+    return round(max(-2.0, min(2.0, raw)), 2)
 
 
 def consensus_rank_key(stock: ConsensusStock, sort: str):
-    """Buys, then neutrals, then sells. Sides are never interleaved."""
-    side = _call_side_rank(stock.consensus_sentiment)
+    """Strong Buy, Buy, Neutral, Sell, Strong Sell. Tiers are never interleaved."""
+    tier = _call_tier_rank(stock.call_tier)
     if sort == "quality":
-        return (side, -stock.quality_score, -stock.avg_conviction, -stock.agreement_pct, stock.ticker)
+        return (tier, -stock.quality_score, -stock.avg_conviction, -stock.agreement_pct, stock.ticker)
     return (
-        side,
+        tier,
         -stock.agreement_pct,
         -stock.channel_count,
-        -abs(stock.consensus_sentiment),
+        -abs(stock.net_call_score),
         -stock.avg_conviction,
         stock.ticker,
     )
@@ -243,9 +267,25 @@ def compute_consensus_for_ticker(
         raw_consensus_sentiment = sum(sentiments) / len(sentiments)
     consensus_sentiment = round(raw_consensus_sentiment, 2)
 
-    # 2. Direction
-    direction = "BUY" if consensus_sentiment >= 0 else "SELL"
-    direction_sign = 1 if consensus_sentiment >= 0 else -1
+    # 2. Net call score & call tier (one call per channel)
+    channel_calls: list[tuple[float, float]] = []
+    for cid, ch_recs in recs_by_channel.items():
+        c_info = channel_map.get(cid, {})
+        tw_val = c_info.get("trust_weight")
+        if tw_val is None:
+            tw_val = ch_recs[0].get("trust_weight")
+        try:
+            ch_trust = float(tw_val) if tw_val is not None else 1.0
+        except (ValueError, TypeError):
+            ch_trust = 1.0
+        mean_sent = sum(_rec_sentiment_continuous(r) for r in ch_recs) / len(ch_recs)
+        channel_calls.append((mean_sent, ch_trust))
+    net_call_score = _net_call_score(channel_calls)
+    call_tier = _tier_for_score(net_call_score)
+
+    # 3. Direction
+    direction = "BUY" if net_call_score >= 0 else "SELL"
+    direction_sign = 1 if net_call_score >= 0 else -1
 
     # 3. Avg conviction (0-100, 1dp)
     avg_conviction = round(sum(convictions) / len(convictions), 1)
@@ -423,6 +463,8 @@ def compute_consensus_for_ticker(
         channel_count=channel_count,
         mention_count=mention_count,
         consensus_sentiment=consensus_sentiment,
+        net_call_score=net_call_score,
+        call_tier=call_tier,
         avg_conviction=avg_conviction,
         agreement_pct=agreement_pct,
         quality_score=quality_score,

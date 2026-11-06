@@ -2,10 +2,29 @@
 
 import React from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
-import { ConsensusStock, ConsensusSort } from '@/lib/consensus-types'
+import { ConsensusStock, ConsensusSort, CallTier } from '@/lib/consensus-types'
 import { ChannelAvatar } from '@/components/consensus/ConsensusChannelPicker'
 import { ConsensusStockDetail } from '@/components/consensus/ConsensusStockDetail'
 import { ConvictionMini, PulseBar, getSentimentBadgeClass, getSentimentLabel } from '@/components/TickerRow'
+
+function tierOf(stock: ConsensusStock): CallTier {
+  if (stock.call_tier) return stock.call_tier
+  // Legacy pre-v3 payload (localStorage / 304): bucket by the old badge bands on the only score it has.
+  const v = stock.net_call_score ?? stock.consensus_sentiment
+  if (v >= 1.5) return 'strong_buy'
+  if (v >= 0.5) return 'buy'
+  if (v > -0.5) return 'neutral'
+  if (v > -1.5) return 'sell'
+  return 'strong_sell'
+}
+
+const TIER_SECTIONS: { tier: CallTier; label: string; className: string }[] = [
+  { tier: 'strong_buy',  label: 'Strong Buy',  className: 'text-[#00D4AA]' },
+  { tier: 'buy',         label: 'Buy',         className: 'text-[#00D4AA]' },
+  { tier: 'neutral',     label: 'Neutral',     className: 'text-[#8B95A8]' },
+  { tier: 'sell',        label: 'Sell',        className: 'text-[#FF4D6A]' },
+  { tier: 'strong_sell', label: 'Strong Sell', className: 'text-[#FF4D6A]' },
+]
 
 interface ConsensusLeaderboardProps {
   results: ConsensusStock[]
@@ -28,21 +47,11 @@ export function ConsensusLeaderboard({
 
   const rankNote =
     sort === 'agreement'
-      ? 'Buys, then neutrals, then sells. Inside each, tightest scores first. The % is how close the calls are.'
-      : 'Buys, then neutrals, then sells. Inside each, the best shared calls come first.'
+      ? 'Strong Buy first, then Buy, Neutral, Sell, Strong Sell. Equal buy and sell calls cancel — one call per channel. Inside each tier, tightest scores first.'
+      : 'Strong Buy first, then Buy, Neutral, Sell, Strong Sell. Equal buy and sell calls cancel — one call per channel. Inside each tier, the best shared calls come first.'
 
-  const sections = (['buy', 'neutral', 'sell'] as const)
-    .map((side) => ({
-      side,
-      label: side === 'buy' ? 'Buys' : side === 'neutral' ? 'Neutral' : 'Sells',
-      className:
-        side === 'buy' ? 'text-[#00D4AA]' : side === 'sell' ? 'text-[#FF4D6A]' : 'text-[#8B95A8]',
-      stocks: results.filter((stock) => {
-        if (side === 'buy') return stock.consensus_sentiment >= 0.5
-        if (side === 'sell') return stock.consensus_sentiment <= -0.5
-        return stock.consensus_sentiment > -0.5 && stock.consensus_sentiment < 0.5
-      }),
-    }))
+  const sections = TIER_SECTIONS
+    .map((s) => ({ ...s, stocks: results.filter((stock) => tierOf(stock) === s.tier) }))
     .filter((section) => section.stocks.length > 0)
   const showSides = sections.length > 1
 
@@ -84,7 +93,7 @@ export function ConsensusLeaderboard({
             </thead>
             <tbody className="divide-y divide-[#1E293B]/50 text-[#C8D1DE]">
               {sections.map((section) => (
-                <React.Fragment key={section.side}>
+                <React.Fragment key={section.tier}>
                   {showSides && (
                     <tr className="bg-[#0A0F1A]/80">
                       <td
@@ -101,6 +110,7 @@ export function ConsensusLeaderboard({
                 const isAgreementPrimary = sort === 'agreement'
                 const isQualityPrimary = sort === 'quality'
                 const directionColor = stock.direction === 'BUY' ? 'text-[#00D4AA]' : 'text-[#FF4D6A]'
+                const displayScore = stock.net_call_score ?? stock.consensus_sentiment
 
                 return (
                   <React.Fragment key={stock.ticker}>
@@ -131,8 +141,8 @@ export function ConsensusLeaderboard({
 
                       {/* Direction */}
                       <td className="py-4 px-4 whitespace-nowrap">
-                        <span className={getSentimentBadgeClass(stock.consensus_sentiment)}>
-                          {getSentimentLabel(stock.consensus_sentiment)}
+                        <span className={getSentimentBadgeClass(displayScore)}>
+                          {getSentimentLabel(displayScore)}
                         </span>
                       </td>
 
@@ -182,12 +192,12 @@ export function ConsensusLeaderboard({
                       <td className="py-4 px-4 whitespace-nowrap">
                         <div className="flex items-center gap-2">
                           <span className={`font-bold ${directionColor} min-w-[42px]`}>
-                            {stock.consensus_sentiment > 0
-                              ? `+${stock.consensus_sentiment.toFixed(2)}`
-                              : stock.consensus_sentiment.toFixed(2)}
+                            {displayScore > 0
+                              ? `+${displayScore.toFixed(2)}`
+                              : displayScore.toFixed(2)}
                           </span>
                           <div className="w-14">
-                            <PulseBar value={stock.consensus_sentiment} isTop={idx === 0} />
+                            <PulseBar value={displayScore} isTop={idx === 0} />
                           </div>
                         </div>
                       </td>
@@ -276,7 +286,7 @@ export function ConsensusLeaderboard({
       {/* ─── Mobile/Tablet Card List (<1280px) ─── */}
       <div className="xl:hidden flex flex-col gap-3 w-full min-w-0 max-w-full">
         {sections.map((section) => (
-          <React.Fragment key={section.side}>
+          <React.Fragment key={section.tier}>
             {showSides && (
               <div className={`px-0.5 text-[10px] font-bold uppercase tracking-wider ${section.className}`}>
                 {section.label}
@@ -286,6 +296,7 @@ export function ConsensusLeaderboard({
             {section.stocks.map((stock, idx) => {
           const isExpanded = expandedTicker === stock.ticker
           const directionColor = stock.direction === 'BUY' ? 'text-[#00D4AA]' : 'text-[#FF4D6A]'
+          const displayScore = stock.net_call_score ?? stock.consensus_sentiment
 
           return (
             <div
@@ -313,8 +324,8 @@ export function ConsensusLeaderboard({
                     </span>
                   </div>
 
-                  <span className={getSentimentBadgeClass(stock.consensus_sentiment)}>
-                    {getSentimentLabel(stock.consensus_sentiment)}
+                  <span className={getSentimentBadgeClass(displayScore)}>
+                    {getSentimentLabel(displayScore)}
                   </span>
                 </div>
 

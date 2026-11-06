@@ -5,6 +5,7 @@
 export type ConsensusMode = 'window' | 'per_channel'
 export type ConsensusSort = 'agreement' | 'quality'
 export type ConsensusStance = 'agree' | 'dissent' | 'neutral'
+export type CallTier = 'strong_buy' | 'buy' | 'neutral' | 'sell' | 'strong_sell'
 
 export interface ConsensusChannelStance {
   channel_id: string
@@ -31,6 +32,8 @@ export interface ConsensusStock {
   channel_count: number
   mention_count: number
   consensus_sentiment: number
+  net_call_score?: number   // optional only for pre-v3 cached payloads; see D.3
+  call_tier?: CallTier      // optional only for pre-v3 cached payloads; see D.3
   avg_conviction: number
   agreement_pct: number
   quality_score: number

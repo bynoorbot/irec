@@ -14,6 +14,9 @@ from app.channel_consensus_routes import (
     calculate_channel_consensus,
     consensus_rank_key,
     _canonical_cache_key,
+    _tier_for_score,
+    _net_call_score,
+    CallTier,
     ConsensusStock,
 )
 
@@ -23,6 +26,34 @@ client = TestClient(app)
 # ---------------------------------------------------------------------------
 # §F.1 Backend Unit Tests — Aggregation Math (Pure, No DB)
 # ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "score,expected_tier",
+    [
+        (2.00, "strong_buy"),
+        (1.50, "strong_buy"),
+        (1.49, "buy"),
+        (0.50, "buy"),
+        (0.49, "neutral"),
+        (0.00, "neutral"),
+        (-0.49, "neutral"),
+        (-0.50, "sell"),
+        (-1.49, "sell"),
+        (-1.50, "strong_sell"),
+        (-2.00, "strong_sell"),
+    ],
+)
+def test_tier_for_score_boundaries(score, expected_tier):
+    assert _tier_for_score(score) == expected_tier
+
+
+def test_net_call_score_arithmetic():
+    assert _net_call_score([(2.0, 1.0), (2.0, 1.0), (2.0, 1.0)]) == 2.0
+    assert _net_call_score([(1.5, 1.0), (-1.5, 1.0)]) == 0.0
+    assert _net_call_score([(1.5, 1.0), (1.5, 1.0), (-1.5, 1.0)]) == 0.5
+    assert _net_call_score([(2.0, 2.0), (-2.0, 1.0), (1.0, 1.0)]) == 0.75
+    assert _net_call_score([(-2.0, 2.0), (2.0, 1.0)]) == -0.67
+    assert _net_call_score([(99.0, 1.0)]) == 2.0
 
 def test_agreement_unanimous():
     """Case 1: 3 channels, sentiments [2, 2, 2] -> agreement_pct == 100, direction BUY."""
@@ -42,6 +73,8 @@ def test_agreement_unanimous():
     assert stock.agreement_pct == 100
     assert stock.direction == "BUY"
     assert stock.consensus_sentiment == 2.0
+    assert stock.net_call_score == 2.0
+    assert stock.call_tier == "strong_buy"
 
 
 def test_agreement_maximally_split():
@@ -58,6 +91,9 @@ def test_agreement_maximally_split():
     stock = compute_consensus_for_ticker("TSLA", recs, ch_map, now, min_channels=2)
     assert stock is not None
     assert stock.agreement_pct == 0
+    assert stock.net_call_score == 0.0
+    assert stock.call_tier == "neutral"
+    assert stock.direction == "BUY"
 
 
 def test_agreement_known_dispersion():
@@ -74,6 +110,8 @@ def test_agreement_known_dispersion():
     stock = compute_consensus_for_ticker("AAPL", recs, ch_map, now, min_channels=2)
     assert stock is not None
     assert stock.agreement_pct == 75
+    assert stock.net_call_score == 1.5
+    assert stock.call_tier == "strong_buy"
 
 
 def test_trust_weighting():
@@ -91,6 +129,8 @@ def test_trust_weighting():
     assert stock is not None
     # (-2*2 + 2*1) / 3 = -2/3 ≈ -0.67
     assert stock.consensus_sentiment == -0.67
+    assert stock.net_call_score == -0.67
+    assert stock.call_tier == "sell"
     assert stock.direction == "SELL"
 
 
@@ -109,6 +149,8 @@ def test_weight_fallback():
     assert stock is not None
     # (2*1 + 0*1) / 2 = 1.0
     assert stock.consensus_sentiment == 1.0
+    assert stock.net_call_score == 1.0
+    assert stock.call_tier == "buy"
 
 
 def test_continuous_score_preference():
@@ -131,6 +173,8 @@ def test_continuous_score_preference():
     stock = compute_consensus_for_ticker("GOOG", recs, ch_map, now, min_channels=1)
     assert stock is not None
     assert stock.consensus_sentiment == 1.8
+    assert stock.net_call_score == 1.8
+    assert stock.call_tier == "strong_buy"
     assert stock.avg_conviction == 92.0
 
 
@@ -163,6 +207,8 @@ def test_single_rec_single_channel():
     # raw = 0.25*100 + 0.20*100 + 0.20*100 + 0.20*100 + 0.15*75 = 25 + 20 + 20 + 20 + 11.25 = 96.25
     # multiplier = 0.60 => 96.25 * 0.60 = 57.75 => int = 57
     assert stock.quality_score == 57
+    assert stock.net_call_score == 2.0
+    assert stock.call_tier == "strong_buy"
 
 
 def test_min_channels_filter():
@@ -195,6 +241,8 @@ def test_dissent_and_stance():
     stock = compute_consensus_for_ticker("COIN", recs, ch_map, now, min_channels=2)
     assert stock is not None
     assert stock.direction == "BUY"
+    assert stock.net_call_score == 0.5
+    assert stock.call_tier == "buy"
 
     stance_by_id = {c.channel_id: c.stance for c in stock.channels}
     assert stance_by_id["c_bull2"] == "agree"
@@ -262,6 +310,7 @@ def test_ranking_difference():
     stock_x = compute_consensus_for_ticker("STKX", recs_x, ch_map, now, min_channels=2)
     assert stock_x is not None
     assert stock_x.agreement_pct == 100
+    assert stock_x.call_tier == "strong_buy"
 
     # Stock Y: moderate agreement (sentiments 2, 2, 1, 1), high conviction (95) and fresh (today)
     recs_y = [
@@ -273,6 +322,7 @@ def test_ranking_difference():
     stock_y = compute_consensus_for_ticker("STKY", recs_y, ch_map, now, min_channels=2)
     assert stock_y is not None
     assert stock_y.agreement_pct == 75
+    assert stock_y.call_tier == "strong_buy"
 
     # Check ranking under sort=agreement
     ranked_by_agreement = sorted([stock_x, stock_y], key=lambda s: consensus_rank_key(s, "agreement"))
@@ -315,6 +365,8 @@ def test_buys_rank_before_sells_even_when_the_sell_scores_higher():
     assert buy is not None and sell is not None
     assert buy.consensus_sentiment >= 0.5
     assert sell.consensus_sentiment <= -0.5
+    assert buy.call_tier == "buy"
+    assert sell.call_tier == "strong_sell"
     assert sell.quality_score > buy.quality_score
 
     for sort in ("quality", "agreement"):
@@ -381,6 +433,181 @@ def test_recency_momentum_sanity():
 
     # Quality score for today should be significantly higher due to recency and momentum
     assert stock_today.quality_score > stock_old.quality_score
+
+
+def test_strong_buy_outranks_buy_under_both_sorts():
+    """E.2.1: Strong Buy outranks Buy under both sort=quality and sort=agreement."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    stale = (now - timedelta(days=25)).isoformat()
+    fresh = now.isoformat()
+    ch_map = {
+        "c1": {"channel_name": "Channel 1", "trust_weight": 1.0},
+        "c2": {"channel_name": "Channel 2", "trust_weight": 1.0},
+    }
+    # Stock SB: two channels at sentiment_score 1.8, low conviction (30), stale (25 days)
+    sb = compute_consensus_for_ticker(
+        "SB",
+        [
+            {"ticker": "SB", "channel_id": "c1", "sentiment": 2, "sentiment_score": 1.8, "conviction_score": 30.0, "published_at": stale},
+            {"ticker": "SB", "channel_id": "c2", "sentiment": 2, "sentiment_score": 1.8, "conviction_score": 30.0, "published_at": stale},
+        ],
+        ch_map,
+        now,
+        min_channels=2,
+    )
+    # Stock BUY: two channels at 0.6, conviction 95, fresh
+    buy = compute_consensus_for_ticker(
+        "BUYSTK",
+        [
+            {"ticker": "BUYSTK", "channel_id": "c1", "sentiment": 1, "sentiment_score": 0.6, "conviction_score": 95.0, "published_at": fresh},
+            {"ticker": "BUYSTK", "channel_id": "c2", "sentiment": 1, "sentiment_score": 0.6, "conviction_score": 95.0, "published_at": fresh},
+        ],
+        ch_map,
+        now,
+        min_channels=2,
+    )
+    assert sb is not None and buy is not None
+    assert sb.quality_score < buy.quality_score
+    assert sb.call_tier == "strong_buy"
+    assert buy.call_tier == "buy"
+    for sort in ("quality", "agreement"):
+        ranked = sorted([buy, sb], key=lambda s: consensus_rank_key(s, sort))
+        assert ranked[0].ticker == sb.ticker
+
+
+def test_equal_weight_buy_sell_cancels_to_neutral():
+    """E.2.2: Equal-weight buy/sell cancels to Neutral."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "c1": {"channel_name": "Channel 1", "trust_weight": 1.0},
+        "c2": {"channel_name": "Channel 2", "trust_weight": 1.0},
+    }
+    recs = [
+        {"ticker": "NEUT", "channel_id": "c1", "sentiment": 2, "sentiment_score": 1.5, "conviction_score": 70.0, "published_at": now.isoformat()},
+        {"ticker": "NEUT", "channel_id": "c2", "sentiment": -2, "sentiment_score": -1.5, "conviction_score": 70.0, "published_at": now.isoformat()},
+    ]
+    stock = compute_consensus_for_ticker("NEUT", recs, ch_map, now, min_channels=2)
+    assert stock is not None
+    assert stock.net_call_score == 0.0
+    assert stock.call_tier == "neutral"
+    assert stock.direction == "BUY"
+    assert stock.agreement_pct == 25
+
+
+def test_multiple_videos_single_channel_cannot_pump():
+    """E.2.3: Four videos from one channel do not outweigh one video from another."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "cA": {"channel_name": "Channel A", "trust_weight": 1.0},
+        "cB": {"channel_name": "Channel B", "trust_weight": 1.0},
+    }
+    recs = [
+        {"ticker": "PUMP", "channel_id": "cA", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 80.0, "published_at": now.isoformat()}
+        for _ in range(4)
+    ] + [
+        {"ticker": "PUMP", "channel_id": "cB", "sentiment": -2, "sentiment_score": -2.0, "conviction_score": 80.0, "published_at": now.isoformat()}
+    ]
+    stock = compute_consensus_for_ticker("PUMP", recs, ch_map, now, min_channels=2)
+    assert stock is not None
+    assert stock.mention_count == 5
+    assert stock.channel_count == 2
+    assert stock.net_call_score == 0.0
+    assert stock.call_tier == "neutral"
+    assert stock.consensus_sentiment == 1.2
+
+
+def test_work_table_rows():
+    """E.2.4: Rows 1, 2, 3, 5, 8 from §B work table."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map_3 = {f"c{i}": {"channel_name": f"Ch {i}", "trust_weight": 1.0} for i in range(1, 4)}
+
+    # Row 1: Unanimous strong buy, 3 channels (+2, +2, +2)
+    recs_r1 = [
+        {"ticker": "R1", "channel_id": f"c{i}", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 80.0, "published_at": now.isoformat()}
+        for i in range(1, 4)
+    ]
+    s1 = compute_consensus_for_ticker("R1", recs_r1, ch_map_3, now, min_channels=2)
+    assert s1 is not None
+    assert s1.net_call_score == 2.0
+    assert s1.call_tier == "strong_buy"
+    assert s1.direction == "BUY"
+
+    # Row 2: Unanimous strong sell, 3 channels (-2, -2, -2)
+    recs_r2 = [
+        {"ticker": "R2", "channel_id": f"c{i}", "sentiment": -2, "sentiment_score": -2.0, "conviction_score": 80.0, "published_at": now.isoformat()}
+        for i in range(1, 4)
+    ]
+    s2 = compute_consensus_for_ticker("R2", recs_r2, ch_map_3, now, min_channels=2)
+    assert s2 is not None
+    assert s2.net_call_score == -2.0
+    assert s2.call_tier == "strong_sell"
+    assert s2.direction == "SELL"
+
+    # Row 3: 2 buys + 1 sell, equal magnitude (+1.5, +1.5, -1.5)
+    recs_r3 = [
+        {"ticker": "R3", "channel_id": "c1", "sentiment": 2, "sentiment_score": 1.5, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "R3", "channel_id": "c2", "sentiment": 2, "sentiment_score": 1.5, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "R3", "channel_id": "c3", "sentiment": -2, "sentiment_score": -1.5, "conviction_score": 80.0, "published_at": now.isoformat()},
+    ]
+    s3 = compute_consensus_for_ticker("R3", recs_r3, ch_map_3, now, min_channels=2)
+    assert s3 is not None
+    assert s3.net_call_score == 0.50
+    assert s3.call_tier == "buy"
+    assert s3.direction == "BUY"
+
+    # Row 5: Trust-weighted mix: +2 (w=2), -2 (w=1), +1 (w=1) -> 3/4 = +0.75
+    ch_map_tw = {
+        "c1": {"channel_name": "Ch 1", "trust_weight": 2.0},
+        "c2": {"channel_name": "Ch 2", "trust_weight": 1.0},
+        "c3": {"channel_name": "Ch 3", "trust_weight": 1.0},
+    }
+    recs_r5 = [
+        {"ticker": "R5", "channel_id": "c1", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "R5", "channel_id": "c2", "sentiment": -2, "sentiment_score": -2.0, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "R5", "channel_id": "c3", "sentiment": 1, "sentiment_score": 1.0, "conviction_score": 80.0, "published_at": now.isoformat()},
+    ]
+    s5 = compute_consensus_for_ticker("R5", recs_r5, ch_map_tw, now, min_channels=2)
+    assert s5 is not None
+    assert s5.net_call_score == 0.75
+    assert s5.call_tier == "buy"
+    assert s5.direction == "BUY"
+
+    # Row 8: Single channel (+1.8) eligible only at min_channels=1
+    ch_map_single = {"c1": {"channel_name": "Ch 1", "trust_weight": 1.0}}
+    recs_r8 = [
+        {"ticker": "R8", "channel_id": "c1", "sentiment": 2, "sentiment_score": 1.8, "conviction_score": 80.0, "published_at": now.isoformat()}
+    ]
+    assert compute_consensus_for_ticker("R8", recs_r8, ch_map_single, now, min_channels=2) is None
+    s8 = compute_consensus_for_ticker("R8", recs_r8, ch_map_single, now, min_channels=1)
+    assert s8 is not None
+    assert s8.net_call_score == 1.80
+    assert s8.call_tier == "strong_buy"
+    assert s8.direction == "BUY"
+
+
+def test_tier_direction_consistency_property():
+    """E.2.5: Tier/direction consistency property over a grid of sentiments."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {
+        "c1": {"channel_name": "Ch 1", "trust_weight": 1.0},
+        "c2": {"channel_name": "Ch 2", "trust_weight": 1.0},
+    }
+    sentiments_grid = [-2.0, -1.5, -0.5, 0.0, 0.5, 1.5, 2.0]
+    for s1 in sentiments_grid:
+        for s2 in sentiments_grid:
+            recs = [
+                {"ticker": "GRID", "channel_id": "c1", "sentiment": int(s1), "sentiment_score": s1, "conviction_score": 75.0, "published_at": now.isoformat()},
+                {"ticker": "GRID", "channel_id": "c2", "sentiment": int(s2), "sentiment_score": s2, "conviction_score": 75.0, "published_at": now.isoformat()},
+            ]
+            stock = compute_consensus_for_ticker("GRID", recs, ch_map, now, min_channels=2)
+            assert stock is not None
+            assert _tier_for_score(stock.net_call_score) == stock.call_tier
+            if stock.call_tier in ("sell", "strong_sell"):
+                assert stock.direction == "SELL"
+            elif stock.call_tier in ("buy", "strong_buy"):
+                assert stock.direction == "BUY"
+            else:
+                assert stock.direction == ("BUY" if stock.net_call_score >= 0 else "SELL")
 
 
 # ---------------------------------------------------------------------------
@@ -481,7 +708,9 @@ def test_canonical_cache_key():
     key2 = _canonical_cache_key(["A", "B"], "window", 30, 5, 2, "agreement", 20)
     key3 = _canonical_cache_key("B, A", "window", 30, 5, 2, "agreement", 20)
     assert key1 == key2 == key3
-    assert key1.startswith("aura_channel_consensus_v2_")
+    assert key1.startswith("aura_channel_consensus_v3_")
+    v2_format = f"aura_channel_consensus_v2_{key1[len('aura_channel_consensus_v3_'):]}"
+    assert key1 != v2_format
 
 
 def test_api_schema_and_modes(monkeypatch):
@@ -529,6 +758,8 @@ def test_api_schema_and_modes(monkeypatch):
     assert res0["ticker"] == "NVDA"
     assert res0["channel_count"] == 2
     assert res0["direction"] == "BUY"
+    assert res0["net_call_score"] == 1.8
+    assert res0["call_tier"] == "strong_buy"
     assert res0["best_source_video"] is not None
 
     # 2. Per-channel mode

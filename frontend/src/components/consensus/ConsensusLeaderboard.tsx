@@ -7,6 +7,12 @@ import { ChannelAvatar } from '@/components/consensus/ConsensusChannelPicker'
 import { ConsensusStockDetail } from '@/components/consensus/ConsensusStockDetail'
 import { ConvictionMini, PulseBar, getSentimentBadgeClass, getSentimentLabel } from '@/components/TickerRow'
 
+function agreeingVideos(stock: ConsensusStock): number {
+  if (typeof stock.agreeing_video_count === 'number') return stock.agreeing_video_count
+  // Pre-v4 cached payload: estimate from channels that agree with the direction.
+  return stock.channels.filter((c) => c.stance === 'agree').reduce((sum, c) => sum + c.mention_count, 0)
+}
+
 function tierOf(stock: ConsensusStock): CallTier {
   if (stock.call_tier) return stock.call_tier
   // Legacy pre-v3 payload (localStorage / 304): bucket by the old badge bands on the only score it has.
@@ -45,21 +51,53 @@ export function ConsensusLeaderboard({
     return null
   }
 
-  const rankNote =
-    sort === 'agreement'
-      ? 'Strong Buy first, then Buy, Neutral, Sell, Strong Sell. Equal buy and sell calls cancel — one call per channel. Inside each tier, tightest scores first.'
-      : 'Strong Buy first, then Buy, Neutral, Sell, Strong Sell. Equal buy and sell calls cancel — one call per channel. Inside each tier, the best shared calls come first.'
+  const isVideosSort = sort === 'videos'
+  const rankTieBreak =
+    sort === 'videos'
+      ? 'Ties: more channels first, then stronger average call, then conviction. The Strong Buy / Buy tier is shown as a badge, but does not decide this order.'
+      : sort === 'agreement'
+        ? 'Inside a tier: tightest agreement first, then more channels, then stronger average.'
+        : 'Inside a tier: highest Quality Score first — conviction, agreement, recency and momentum. More channels help Quality, but never lift a stock into a higher tier.'
 
-  const sections = TIER_SECTIONS
-    .map((s) => ({ ...s, stocks: results.filter((stock) => tierOf(stock) === s.tier) }))
-    .filter((section) => section.stocks.length > 0)
-  const showSides = sections.length > 1
+  const sections = isVideosSort
+    ? [{ tier: 'videos' as const, label: '', className: '', stocks: results }]
+    : TIER_SECTIONS.map((s) => ({ ...s, stocks: results.filter((stock) => tierOf(stock) === s.tier) })).filter(
+        (section) => section.stocks.length > 0
+      )
+  const showSides = !isVideosSort && sections.length > 1
 
   return (
     <div className="w-full min-w-0 max-w-full space-y-4">
-      <p className="px-0.5 text-[11px] leading-relaxed text-[#64748B] font-[family-name:var(--font-geist-mono)]">
-        {rankNote}
-      </p>
+      <div className="px-0.5 text-[11px] leading-relaxed text-[#64748B] font-[family-name:var(--font-geist-mono)]">
+        {isVideosSort ? (
+          <>
+            <p>
+              <span className="font-bold text-[#8B95A8]">How this is ordered — by agreeing videos.</span>{' '}
+              An agreeing video is one whose call is on the stock&apos;s side: Buy or Strong Buy for a buy stock,
+              Sell or Strong Sell for a sell stock. Dissenting and neutral videos do not count. Most agreeing
+              videos first, regardless of tier.
+            </p>
+            <p className="mt-1">
+              So a stock with 8 agreeing videos now ranks above one with 2, even if the 2 have the stronger
+              average call. {rankTieBreak}
+            </p>
+          </>
+        ) : (
+          <>
+            <p>
+              <span className="font-bold text-[#8B95A8]">How this is ordered — by average call, not headcount.</span>{' '}
+              One call per channel (extra videos from the same channel are averaged first, then trust-weighted):
+              average ≥ +1.50 is Strong Buy, +0.50 to +1.49 is Buy, then Neutral, Sell, Strong Sell. Tiers never mix,
+              and equal buy/sell calls cancel.
+            </p>
+            <p className="mt-1">
+              So 2 channels at +2.00 (average +2.00, Strong Buy) rank above 8 channels averaging +1.20 (Buy) — the
+              8-channel stock is broader, not stronger. Switch to “Most agreeing videos” to rank by breadth instead.{' '}
+              {rankTieBreak}
+            </p>
+          </>
+        )}
+      </div>
 
       {/* ─── Desktop Table View (≥1280px) ─── */}
       <div className="hidden xl:block w-full min-w-0 max-w-full rounded-2xl border border-[#1E293B] bg-[#141B2D]/40 overflow-hidden shadow-2xl">
@@ -76,8 +114,17 @@ export function ConsensusLeaderboard({
                 >
                   Agreement
                 </th>
+                <th
+                  className={`py-3.5 px-4 ${sort === 'videos' ? 'text-[#00D4AA]' : 'opacity-60'}`}
+                  aria-sort={sort === 'videos' ? 'descending' : undefined}
+                  title="Videos whose call matches the stock's direction (Buy/Strong Buy, or Sell/Strong Sell)"
+                >
+                  Agreeing Videos
+                </th>
                 <th className="py-3.5 px-4">Channels</th>
-                <th className="py-3.5 px-4">Sentiment</th>
+                <th className="py-3.5 px-4" title="Trust-weighted average call per channel (-2 to +2). This average — not the number of channels — sets the Strong Buy / Buy tier.">
+                  Avg Call
+                </th>
                 <th className="py-3.5 px-4">Conviction</th>
                 <th
                   className={`py-3.5 px-4 ${sort === 'quality' ? 'text-[#00D4AA]' : 'opacity-60'}`}
@@ -85,7 +132,6 @@ export function ConsensusLeaderboard({
                 >
                   Quality Score
                 </th>
-                <th className="py-3.5 px-4">Dissent / Consensus</th>
                 <th className="py-3.5 px-4 text-right w-16">
                   <span className="sr-only">Expand</span>
                 </th>
@@ -168,23 +214,68 @@ export function ConsensusLeaderboard({
                         </div>
                       </td>
 
-                      {/* Channels Avatars + Count */}
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        <div className="flex items-center gap-2">
-                          <div className="flex -space-x-1.5 overflow-hidden">
-                            {stock.channels.slice(0, 4).map((ch) => (
-                              <ChannelAvatar
-                                key={ch.channel_id}
-                                channelId={ch.channel_id}
-                                channelName={ch.channel_name}
-                                thumbnailUrl={ch.channel_thumbnail_url}
-                                size={22}
-                              />
-                            ))}
+                      {/* Agreeing Videos */}
+                      <td className={`py-4 px-4 whitespace-nowrap ${isVideosSort ? 'opacity-100' : 'opacity-60'}`}>
+                        <div className="flex items-baseline gap-1">
+                          <span className={`font-black text-sm ${directionColor}`}>{agreeingVideos(stock)}</span>
+                          <span className="text-[10px] text-[#64748B]">of {stock.mention_count} videos</span>
+                        </div>
+                      </td>
+
+                      {/* Channels: who called it, and how each channel called it */}
+                      <td className="py-4 px-4">
+                        <div className="flex min-w-[240px] max-w-[320px] flex-col gap-1.5">
+                          <div className="flex flex-wrap items-baseline gap-x-1.5 text-[11px]">
+                            <span className="text-sm font-bold text-[#F1F5F9]">
+                              {stock.channel_count}
+                            </span>
+                            <span className="text-[#8B95A8]">
+                              of {selectedCount} channels
+                            </span>
+                            {stock.channel_count === 1 ? (
+                              <span className="font-bold text-[#F59E0B]">· single channel, no cross-check</span>
+                            ) : stock.dissent.length === 0 ? (
+                              <span className="font-bold text-[#00D4AA]">· unanimous</span>
+                            ) : (
+                              <span className="font-bold text-[#FF4D6A]">
+                                · {stock.dissent.length} not agreeing
+                              </span>
+                            )}
                           </div>
-                          <span className="text-[11px] text-[#8B95A8] font-mono">
-                            {stock.channel_count}/{selectedCount}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            {stock.channels.slice(0, 4).map((ch) => {
+                              const call = getSentimentLabel(ch.sentiment)
+                              const callTone =
+                                ch.sentiment >= 0.5
+                                  ? 'text-[#00D4AA]'
+                                  : ch.sentiment <= -0.5
+                                    ? 'text-[#FF4D6A]'
+                                    : 'text-[#8B95A8]'
+                              return (
+                                <span
+                                  key={ch.channel_id}
+                                  title={`${ch.channel_name} — ${call} (${ch.sentiment > 0 ? '+' : ''}${ch.sentiment.toFixed(2)})`}
+                                  className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#1E293B] bg-[#0A0F1A]/70 py-0.5 pl-0.5 pr-2 text-[10px]"
+                                >
+                                  <ChannelAvatar
+                                    channelId={ch.channel_id}
+                                    channelName={ch.channel_name}
+                                    thumbnailUrl={ch.channel_thumbnail_url}
+                                    size={18}
+                                  />
+                                  <span className="max-w-[90px] truncate font-[family-name:var(--font-geist-sans)] text-[#C8D1DE]">
+                                    {ch.channel_name}
+                                  </span>
+                                  <span className={`shrink-0 font-bold ${callTone}`}>{call}</span>
+                                </span>
+                              )
+                            })}
+                            {stock.channels.length > 4 && (
+                              <span className="text-[10px] font-bold text-[#8B95A8]">
+                                +{stock.channels.length - 4} more
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </td>
 
@@ -214,42 +305,6 @@ export function ConsensusLeaderboard({
                             {stock.quality_score}
                           </span>
                           <span className="text-[10px] text-[#64748B]">/100</span>
-                        </div>
-                      </td>
-
-                      {/* Dissent Chips */}
-                      <td className="py-4 px-4">
-                        <div className="flex items-center gap-1.5 flex-wrap max-w-xs">
-                          {stock.channel_count === 1 ? (
-                            <span className="text-[10px] font-mono text-[#F59E0B] px-2 py-0.5 rounded bg-[#F59E0B]/10 border border-[#F59E0B]/20">
-                              Single channel — no cross-check
-                            </span>
-                          ) : stock.dissent.length === 0 ? (
-                            <span className="text-[10px] font-mono text-[#00D4AA] px-2 py-0.5 rounded bg-[#00D4AA]/10 border border-[#00D4AA]/20">
-                              Unanimous across {stock.channel_count} channels
-                            </span>
-                          ) : (
-                            stock.dissent.map((d) => {
-                              const vote = getSentimentLabel(d.sentiment)
-                              const voteTone =
-                                d.sentiment >= 0.5
-                                  ? 'bg-[#00D4AA]/10 border-[#00D4AA]/20 text-[#00D4AA]'
-                                  : d.sentiment <= -0.5
-                                    ? 'bg-[#FF4D6A]/10 border-[#FF4D6A]/20 text-[#FF4D6A]'
-                                    : 'bg-[#8B95A8]/10 border-[#8B95A8]/20 text-[#8B95A8]'
-                              return (
-                                <span
-                                  key={d.channel_id}
-                                  title={d.channel_name}
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] border ${voteTone}`}
-                                  aria-label={`${d.channel_name} ${vote}`}
-                                >
-                                  <span className="truncate max-w-[80px] font-sans">{d.channel_name}</span>
-                                  <span className="font-mono">{vote}</span>
-                                </span>
-                              )
-                            })
-                          )}
                         </div>
                       </td>
 
@@ -353,7 +408,15 @@ export function ConsensusLeaderboard({
                 </div>
 
                 {/* Metrics Grid */}
-                <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#1E293B]/40 text-xs font-mono">
+                <div className="grid grid-cols-4 gap-2 pt-1 border-t border-[#1E293B]/40 text-xs font-mono">
+                  <div>
+                    <span className="text-[9px] uppercase tracking-wider text-[#8B95A8] block">Agreeing Videos</span>
+                    <span className={`font-black text-xs ${directionColor}`}>
+                      {agreeingVideos(stock)}
+                      <span className="text-[9px] text-[#64748B] font-normal">/{stock.mention_count}</span>
+                    </span>
+                  </div>
+
                   <div>
                     <span className="text-[9px] uppercase tracking-wider text-[#8B95A8] block">Channels</span>
                     <span className="font-bold text-[#F1F5F9] text-xs">

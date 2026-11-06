@@ -13,6 +13,7 @@ import {
 } from '@/lib/consensus-types'
 import { ConsensusChannelPicker } from '@/components/consensus/ConsensusChannelPicker'
 import { ConsensusLeaderboard } from '@/components/consensus/ConsensusLeaderboard'
+import { BetaBadge } from '@/components/BetaBadge'
 
 function getConsensusBackendUrl(): string {
   const url = process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL
@@ -101,8 +102,8 @@ function ConsensusContent() {
 
   const [sort, setSort] = useState<ConsensusSort>(() => {
     const urlSort = searchParams?.get('sort') as ConsensusSort | null
-    if (urlSort === 'agreement' || urlSort === 'quality') return urlSort
-    return 'quality'
+    if (urlSort === 'agreement' || urlSort === 'quality' || urlSort === 'videos') return urlSort
+    return 'videos'
   })
 
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null)
@@ -213,7 +214,7 @@ function ConsensusContent() {
       if (mode === 'per_channel' && videosPerChannel !== 5) {
         p.set('videos_per_channel', String(videosPerChannel))
       }
-      if (sort !== 'quality') p.set('sort', sort)
+      if (sort !== 'videos') p.set('sort', sort)
 
       const newUrl = `${window.location.pathname}${p.toString() ? `?${p.toString()}` : ''}`
       window.history.replaceState(null, '', newUrl)
@@ -322,7 +323,7 @@ function ConsensusContent() {
         if (!activeRef.current) return
         if (err instanceof DOMException && err.name === 'AbortError') return
         console.error('Channel consensus fetch failed:', err)
-        setError(err instanceof Error ? err.message : 'Failed to calculate channel consensus')
+        setError(err instanceof Error ? err.message : 'Failed to load Tally')
         setLoading(false)
       }
     },
@@ -391,13 +392,17 @@ function ConsensusContent() {
         {/* ─── Compact Header (Spec §D.1 — target ≤ 7rem, no hero) ─── */}
         <header className="flex flex-col gap-1.5 animate-fade-up">
           <span className="text-[10px] font-black uppercase tracking-[0.25em] text-[#64748B] font-[family-name:var(--font-geist-mono)]">
-            Consensus Engine
+            Many voices, one call
           </span>
-          <h1 className="text-3xl md:text-4xl font-black font-[family-name:var(--font-geist-mono)] text-[#F1F5F9] tracking-tight">
-            Channel Consensus
+          <h1 className="flex flex-wrap items-center gap-2.5 text-3xl md:text-4xl font-black font-[family-name:var(--font-geist-mono)] text-[#F1F5F9] tracking-tight">
+            Tally
+            <BetaBadge className="px-2 py-0.5 text-[10px]" />
           </h1>
           <p className="text-xs md:text-sm text-[#8B95A8] max-w-xl font-[family-name:var(--font-geist-sans)]">
-            Select tracked YouTube finance channels to compare directional agreement, conviction, and Aura quality on shared stock recommendations.
+            Pick your creators, then see which stocks they are calling together — ranked by how many videos line up on the same side.
+          </p>
+          <p className="text-[11px] leading-relaxed text-[#F59E0B]/90 font-[family-name:var(--font-geist-mono)]">
+            Beta — ranking is still being tuned. Default order is most agreeing videos first; see “How this is ordered” above the results.
           </p>
         </header>
 
@@ -515,7 +520,24 @@ function ConsensusContent() {
                 <span className="text-[10px] uppercase font-bold text-[#64748B] font-[family-name:var(--font-geist-mono)]">
                   Ranking Objective
                 </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSort('videos')}
+                    className={`p-3 rounded-xl border text-left flex flex-col gap-1 transition-all min-h-[50px] ${
+                      sort === 'videos'
+                        ? 'bg-[#00D4AA]/15 border-[#00D4AA]/40 text-[#F1F5F9]'
+                        : 'bg-[#0A0F1A] border-[#1E293B] text-[#8B95A8] hover:border-[#1E293B]/80'
+                    }`}
+                  >
+                    <span className={`text-xs font-bold ${sort === 'videos' ? 'text-[#00D4AA]' : 'text-[#C8D1DE]'}`}>
+                      Most agreeing videos
+                    </span>
+                    <span className="text-[10px] text-[#8B95A8]">
+                      Most videos on the same side first
+                    </span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => setSort('quality')}
@@ -529,7 +551,7 @@ function ConsensusContent() {
                       Better recommendation
                     </span>
                     <span className="text-[10px] text-[#8B95A8]">
-                      Best shared calls first
+                      Strongest average call first (tiers)
                     </span>
                   </button>
 
@@ -600,7 +622,7 @@ function ConsensusContent() {
                 Select At Least 2 Channels
               </h3>
               <p className="text-xs text-[#8B95A8]">
-                Channel Consensus checks overlap across two or more independent creators. Pick your favourite voices above to run the consensus engine.
+                Tally checks overlap across two or more independent creators. Pick your favourite voices above to see what they are calling together.
               </p>
             </div>
             {channelsLoading ? (
@@ -644,7 +666,7 @@ function ConsensusContent() {
             <div className="space-y-1">
               <h3 className="text-lg font-bold text-[#F1F5F9] font-mono">Off-grid Node</h3>
               <p className="text-xs text-[#8B95A8] max-w-sm">
-                {error || 'Unable to compute consensus across the selected channels right now.'}
+                {error || 'Unable to load Tally for the selected channels right now.'}
               </p>
             </div>
             <button
@@ -736,7 +758,7 @@ export default function ConsensusPage() {
       fallback={
         <div className="min-h-screen bg-[#0A0F1A] text-[#E2E8F0] px-4 py-8 md:px-8 md:py-12 flex items-center justify-center">
           <div className="text-xs font-mono text-[#8B95A8] animate-pulse">
-            Loading Consensus Engine...
+            Loading Tally...
           </div>
         </div>
       }

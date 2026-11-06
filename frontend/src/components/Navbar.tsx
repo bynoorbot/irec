@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { MoreHorizontal } from 'lucide-react'
+import { BetaBadge } from '@/components/BetaBadge'
 
 interface TickerResult {
   ticker: string
@@ -270,7 +271,7 @@ export function Navbar() {
   const allLinks = [
     { href: '/', label: 'Home', icon: DashboardIcon },
     { href: '/today', label: "Today", icon: TodayPlaysIcon },
-    { href: '/consensus', label: 'Consensus', icon: ConsensusIcon },
+    { href: '/consensus', label: 'Tally', icon: ConsensusIcon },
     { href: '/explore', label: 'Explore', icon: ExploreIcon },
     { href: '/radars', label: 'Radars', icon: RadarsIcon },
     { href: '/channels', label: 'Channels', icon: ChannelsIcon },
@@ -283,7 +284,7 @@ export function Navbar() {
     { href: '/explore', label: 'Explore', icon: ExploreIcon },
   ]
   const mobileMoreLinks: Array<{ href?: string; onClick?: () => void; label: string; icon: any }> = [
-    { href: '/consensus', label: 'Consensus', icon: ConsensusIcon },
+    { href: '/consensus', label: 'Tally', icon: ConsensusIcon },
     { href: '/radars', label: 'Radars', icon: RadarsIcon },
     { href: '/channels', label: 'Channels', icon: ChannelsIcon },
     { href: '/videos', label: 'Videos', icon: VideosIcon }
@@ -326,6 +327,7 @@ export function Navbar() {
                   >
                     <Icon active={!!isActive} />
                     <span>{link.label}</span>
+                    {link.href === '/consensus' && <BetaBadge />}
                     {link.href === '/today' && (
                       <span className="relative flex h-1.5 w-1.5 rounded-full bg-[#00D4AA] shrink-0">
                         <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00D4AA] opacity-75"></span>
@@ -393,7 +395,10 @@ export function Navbar() {
                       <div className="relative">
                         <Icon active={!!isActive} />
                       </div>
-                      <span className="text-[10px] font-medium tracking-wide">{item.label}</span>
+                      <span className="flex items-center gap-1 text-[10px] font-medium tracking-wide">
+                        {item.label}
+                        {item.href === '/consensus' && <BetaBadge />}
+                      </span>
                     </Link>
                   )
                 } else if (item.onClick) {

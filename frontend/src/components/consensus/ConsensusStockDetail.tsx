@@ -19,10 +19,10 @@ export function ConsensusStockDetail({ stock }: ConsensusStockDetailProps) {
       aria-label={`${stock.ticker} breakdown and details`}
       className="p-4 md:p-6 bg-[#0A0F1A]/90 border-t border-[#1E293B]/70 flex flex-col gap-6 animate-fade-up text-xs font-[family-name:var(--font-geist-sans)]"
     >
-      {/* 1. Channel Breakdown Table */}
+      {/* 1. Creator Breakdown Table */}
       <div className="flex flex-col gap-2.5">
         <h4 className="text-[10px] uppercase tracking-wider font-bold text-[#64748B] font-[family-name:var(--font-geist-mono)]">
-          Channel Breakdown ({stock.channels.length} Analyst{stock.channels.length > 1 ? 's' : ''})
+          Creator Breakdown ({stock.channels.length} Analyst{stock.channels.length > 1 ? 's' : ''})
         </h4>
 
         <div className="rounded-xl border border-[#1E293B] bg-[#141B2D]/60 overflow-hidden overflow-x-auto">
@@ -140,7 +140,7 @@ export function ConsensusStockDetail({ stock }: ConsensusStockDetailProps) {
       {stock.why_bullets.length > 0 && (
         <div className="flex flex-col gap-2">
           <h4 className="text-[10px] uppercase tracking-wider font-bold text-[#64748B] font-[family-name:var(--font-geist-mono)]">
-            Consensus Signal
+            Tally Signal
           </h4>
           <ul className="flex flex-col gap-1.5 list-none">
             {stock.why_bullets.map((bullet, idx) => (

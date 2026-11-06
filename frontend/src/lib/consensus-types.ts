@@ -3,7 +3,7 @@
  */
 
 export type ConsensusMode = 'window' | 'per_channel'
-export type ConsensusSort = 'agreement' | 'quality'
+export type ConsensusSort = 'videos' | 'agreement' | 'quality'
 export type ConsensusStance = 'agree' | 'dissent' | 'neutral'
 export type CallTier = 'strong_buy' | 'buy' | 'neutral' | 'sell' | 'strong_sell'
 
@@ -31,6 +31,7 @@ export interface ConsensusStock {
   direction: 'BUY' | 'SELL'
   channel_count: number
   mention_count: number
+  agreeing_video_count?: number // videos whose call matches direction; optional only for pre-v4 cached payloads
   consensus_sentiment: number
   net_call_score?: number   // optional only for pre-v3 cached payloads; see D.3
   call_tier?: CallTier      // optional only for pre-v3 cached payloads; see D.3

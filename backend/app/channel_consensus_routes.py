@@ -59,6 +59,7 @@ class ConsensusStock(BaseModel):
     direction: str  # "BUY" | "SELL"
     channel_count: int
     mention_count: int
+    agreeing_video_count: int = 0
     consensus_sentiment: float
     net_call_score: float
     call_tier: CallTier  # "strong_buy" | "buy" | "neutral" | "sell" | "strong_sell"
@@ -118,7 +119,7 @@ def _canonical_cache_key(
     sorted_ids = sorted(cids)
     md5_hash = hashlib.md5(",".join(sorted_ids).encode("utf-8")).hexdigest()[:12]
     scope_val = days if mode == "window" else videos_per_channel
-    return f"aura_channel_consensus_v3_{md5_hash}_{mode}_{scope_val}_{min_channels}_{sort}_{limit}"
+    return f"aura_channel_consensus_v4_{md5_hash}_{mode}_{scope_val}_{min_channels}_{sort}_{limit}"
 
 
 _CALL_TIER_RANK: Dict[CallTier, int] = {
@@ -150,7 +151,15 @@ def _net_call_score(channel_calls: Sequence[tuple[float, float]]) -> float:
 
 
 def consensus_rank_key(stock: ConsensusStock, sort: str):
-    """Strong Buy, Buy, Neutral, Sell, Strong Sell. Tiers are never interleaved."""
+    """Tier-first for quality/agreement. Videos sort ignores tiers: most agreeing videos first."""
+    if sort == "videos":
+        return (
+            -stock.agreeing_video_count,
+            -stock.channel_count,
+            -abs(stock.net_call_score),
+            -stock.avg_conviction,
+            stock.ticker,
+        )
     tier = _call_tier_rank(stock.call_tier)
     if sort == "quality":
         return (tier, -stock.quality_score, -stock.avg_conviction, -stock.agreement_pct, stock.ticker)
@@ -286,6 +295,12 @@ def compute_consensus_for_ticker(
     # 3. Direction
     direction = "BUY" if net_call_score >= 0 else "SELL"
     direction_sign = 1 if net_call_score >= 0 else -1
+
+    # Agreeing videos: individual calls in the stock's direction (buy/strong-buy for BUY, sell/strong-sell for SELL).
+    if direction == "BUY":
+        agreeing_video_count = sum(1 for s in sentiments if s >= 0.5)
+    else:
+        agreeing_video_count = sum(1 for s in sentiments if s <= -0.5)
 
     # 3. Avg conviction (0-100, 1dp)
     avg_conviction = round(sum(convictions) / len(convictions), 1)
@@ -462,6 +477,7 @@ def compute_consensus_for_ticker(
         direction=direction,
         channel_count=channel_count,
         mention_count=mention_count,
+        agreeing_video_count=agreeing_video_count,
         consensus_sentiment=consensus_sentiment,
         net_call_score=net_call_score,
         call_tier=call_tier,
@@ -483,7 +499,7 @@ async def calculate_channel_consensus(
     days: int = 30,
     videos_per_channel: int = 5,
     min_channels: int = 2,
-    sort: str = "quality",
+    sort: str = "videos",
     limit: int = 20,
     now: Optional[datetime] = None,
     client: Optional[Any] = None,
@@ -706,7 +722,7 @@ async def get_channel_consensus(
     days: int = Query(30, ge=1, le=90, description="Window mode: days"),
     videos_per_channel: int = Query(5, ge=1, le=20, description="Per-channel mode: videos per channel"),
     min_channels: int = Query(2, ge=1, description="Minimum channels threshold"),
-    sort: str = Query("quality", description="Ranking strategy: 'quality' or 'agreement'"),
+    sort: str = Query("videos", description="Ranking strategy: 'videos', 'quality' or 'agreement'"),
     limit: int = Query(20, ge=1, le=50, description="Max stocks to return"),
 ):
     """Retrieve stock consensus across selected YouTube finance channels."""
@@ -716,10 +732,10 @@ async def get_channel_consensus(
             status_code=422,
             detail="Invalid mode: must be 'window' or 'per_channel'",
         )
-    if sort not in ("agreement", "quality"):
+    if sort not in ("agreement", "quality", "videos"):
         raise HTTPException(
             status_code=422,
-            detail="Invalid sort: must be 'agreement' or 'quality'",
+            detail="Invalid sort: must be 'videos', 'agreement' or 'quality'",
         )
 
     # 2. Parse and validate channel_ids

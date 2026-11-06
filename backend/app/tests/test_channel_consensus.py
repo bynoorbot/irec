@@ -516,6 +516,50 @@ def test_multiple_videos_single_channel_cannot_pump():
     assert stock.consensus_sentiment == 1.2
 
 
+def test_agreeing_video_count_only_counts_direction_matching_calls():
+    """Agreeing videos: BUY stock counts only videos at >= +0.5; dissent and neutral videos do not count."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {f"c{i}": {"channel_name": f"Ch {i}", "trust_weight": 1.0} for i in range(1, 5)}
+    recs = [
+        {"ticker": "AGREE", "channel_id": "c1", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "AGREE", "channel_id": "c2", "sentiment": 1, "sentiment_score": 1.0, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "AGREE", "channel_id": "c3", "sentiment": -1, "sentiment_score": -1.0, "conviction_score": 80.0, "published_at": now.isoformat()},
+        {"ticker": "AGREE", "channel_id": "c4", "sentiment": 0, "sentiment_score": 0.2, "conviction_score": 80.0, "published_at": now.isoformat()},
+    ]
+    stock = compute_consensus_for_ticker("AGREE", recs, ch_map, now, min_channels=2)
+    assert stock is not None
+    assert stock.direction == "BUY"
+    assert stock.mention_count == 4
+    assert stock.agreeing_video_count == 2
+
+
+def test_videos_sort_ranks_by_agreeing_videos_before_tier():
+    """sort=videos: a broader Buy with more agreeing videos outranks a narrow Strong Buy."""
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    ch_map = {f"c{i}": {"channel_name": f"Ch {i}", "trust_weight": 1.0} for i in range(1, 4)}
+    many_recs = [
+        {"ticker": "MANY", "channel_id": f"c{i}", "sentiment": 1, "sentiment_score": 1.0, "conviction_score": 80.0, "published_at": now.isoformat()}
+        for i in range(1, 4) for _ in range(3)
+    ]
+    few_recs = [
+        {"ticker": "FEW", "channel_id": f"c{i}", "sentiment": 2, "sentiment_score": 2.0, "conviction_score": 80.0, "published_at": now.isoformat()}
+        for i in range(1, 3)
+    ]
+    many = compute_consensus_for_ticker("MANY", many_recs, ch_map, now, min_channels=2)
+    few = compute_consensus_for_ticker("FEW", few_recs, ch_map, now, min_channels=2)
+    assert many is not None and few is not None
+    assert many.agreeing_video_count == 9
+    assert few.agreeing_video_count == 2
+    assert many.call_tier == "buy"
+    assert few.call_tier == "strong_buy"
+
+    by_videos = sorted([few, many], key=lambda s: consensus_rank_key(s, "videos"))
+    assert by_videos[0].ticker == "MANY"
+    # Tier-first sorts keep their previous behaviour.
+    by_quality = sorted([many, few], key=lambda s: consensus_rank_key(s, "quality"))
+    assert by_quality[0].ticker == "FEW"
+
+
 def test_work_table_rows():
     """E.2.4: Rows 1, 2, 3, 5, 8 from §B work table."""
     now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
@@ -708,8 +752,8 @@ def test_canonical_cache_key():
     key2 = _canonical_cache_key(["A", "B"], "window", 30, 5, 2, "agreement", 20)
     key3 = _canonical_cache_key("B, A", "window", 30, 5, 2, "agreement", 20)
     assert key1 == key2 == key3
-    assert key1.startswith("aura_channel_consensus_v3_")
-    v2_format = f"aura_channel_consensus_v2_{key1[len('aura_channel_consensus_v3_'):]}"
+    assert key1.startswith("aura_channel_consensus_v4_")
+    v2_format = f"aura_channel_consensus_v2_{key1[len('aura_channel_consensus_v4_'):]}"
     assert key1 != v2_format
 
 
@@ -912,7 +956,7 @@ def test_api_etag_and_304(monkeypatch):
     assert etag is not None
 
     # Check that cache was stored
-    cache_key = _canonical_cache_key([ch1, ch2], "window", 30, 5, 2, "quality", 20)
+    cache_key = _canonical_cache_key([ch1, ch2], "window", 30, 5, 2, "videos", 20)
     assert cache_key in mock_db.api_cache
 
     # Second request with If-None-Match matching ETag -> 304

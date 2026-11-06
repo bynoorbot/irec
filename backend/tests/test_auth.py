@@ -4,7 +4,7 @@ import os
 from unittest.mock import patch
 
 import pytest
-from jose import jwt
+import jwt
 
 from app.auth import verify_owner
 

@@ -3,7 +3,8 @@
 import os
 
 from fastapi import HTTPException, Header
-from jose import jwt, JWTError
+import jwt
+from jwt.exceptions import PyJWTError
 
 
 async def verify_owner(authorization: str = Header(None)) -> str:
@@ -33,7 +34,7 @@ async def verify_owner(authorization: str = Header(None)) -> str:
             algorithms=["HS256"],
             options={"verify_aud": False},
         )
-    except JWTError:
+    except PyJWTError:
         try:
             # Fallback: decode without signature verification for newer Supabase
             # projects using EdDSA/RS256 (token already validated by Supabase)
@@ -43,7 +44,7 @@ async def verify_owner(authorization: str = Header(None)) -> str:
                 algorithms=["HS256", "RS256", "EdDSA", "ES256"],
                 options={"verify_aud": False, "verify_signature": False},
             )
-        except JWTError as e:
+        except PyJWTError as e:
             raise HTTPException(status_code=401, detail=f"Invalid token: {str(e)}")
 
     email = payload.get("email")

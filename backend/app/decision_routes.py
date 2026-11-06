@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from jose import jwt
+import jwt
 from pydantic import BaseModel
 
 from app.auth import verify_owner

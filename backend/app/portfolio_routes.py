@@ -5,7 +5,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Header, Request
 from pydantic import BaseModel
 import httpx
-from jose import jwt
+import jwt
 
 from app.auth import verify_owner
 from app.database import _get_client

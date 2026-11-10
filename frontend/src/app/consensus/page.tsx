@@ -233,7 +233,7 @@ function ConsensusContent() {
       sortToFetch: ConsensusSort,
       activeRef: { current: boolean }
     ) => {
-      if (channelIdsToFetch.length < 2) {
+      if (channelIdsToFetch.length < 1) {
         setData(null)
         setLoading(false)
         setError(null)
@@ -250,7 +250,7 @@ function ConsensusContent() {
         mode: modeToFetch,
         days: daysToFetch,
         videos_per_channel: vpcToFetch,
-        min_channels: 2,
+        min_channels: channelIdsToFetch.length >= 2 ? 2 : 1,
         sort: sortToFetch,
       })
 
@@ -369,7 +369,7 @@ function ConsensusContent() {
   }
 
   // ─── Derived States (Spec §B.4) ───
-  const isIdle = selectedIds.length < 2
+  const isIdle = selectedIds.length < 1
 
   const channelsWithoutDataSet = useMemo(() => {
     if (!data?.meta?.channels_without_data) return new Set<string>()
@@ -597,11 +597,14 @@ function ConsensusContent() {
             aria-live="polite"
           >
             <span>
-              {data.meta.channels_requested} channels ·{' '}
+              {data.meta.channels_requested} channel{data.meta.channels_requested === 1 ? '' : 's'} ·{' '}
               {data.meta.mode === 'window'
                 ? `last ${data.meta.days} days`
                 : `latest ${data.meta.videos_per_channel} videos/channel`}{' '}
-              · {data.meta.videos_in_scope} videos in scope · stocks with ≥{data.meta.min_channels} channels
+              · {data.meta.videos_in_scope} videos in scope ·{' '}
+              {data.meta.channels_requested === 1
+                ? 'agreement measured within this channel'
+                : `stocks with ≥${data.meta.min_channels} channels`}
             </span>
             <span className="font-bold text-[#F1F5F9]">
               {data.results.length} result{data.results.length === 1 ? '' : 's'}
@@ -611,7 +614,7 @@ function ConsensusContent() {
 
         {/* ─── State Machine Content View ─── */}
 
-        {/* 1. Idle / Empty Selection State (< 2 channels) */}
+        {/* 1. Idle / Empty Selection State (no channels selected) */}
         {isIdle ? (
           <div className="p-12 rounded-3xl bg-[#141B2D]/40 border border-[#1E293B] text-center flex flex-col items-center gap-4 animate-fade-up">
             <div className="p-4 rounded-2xl bg-[#00D4AA]/10 text-[#00D4AA]">
@@ -619,10 +622,10 @@ function ConsensusContent() {
             </div>
             <div className="space-y-1 max-w-md">
               <h3 className="text-lg font-bold text-[#F1F5F9] font-[family-name:var(--font-geist-mono)]">
-                Select At Least 2 Channels
+                Select at least one channel
               </h3>
               <p className="text-xs text-[#8B95A8]">
-                Tally checks overlap across two or more independent creators. Pick your favourite voices above to see what they are calling together.
+                Tally measures how far creators&apos; calls line up. Pick two or more channels for a cross-channel consensus, or a single channel to see how it agrees with itself across its own videos.
               </p>
             </div>
             {channelsLoading ? (

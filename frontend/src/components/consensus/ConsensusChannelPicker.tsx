@@ -410,7 +410,7 @@ export function ConsensusChannelPicker({
 
               <div className="pt-3 border-t border-[#1E293B] mt-2">
                 <SheetClose className="w-full py-2.5 rounded-xl bg-[#00D4AA] text-[#0A0F1A] font-bold text-xs uppercase tracking-wider hover:bg-[#00FFD0] transition-colors min-h-[44px]">
-                  Done ({selectedIds.length} channels)
+                  Done ({selectedIds.length} channel{selectedIds.length === 1 ? '' : 's'})
                 </SheetClose>
               </div>
             </SheetContent>

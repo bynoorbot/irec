@@ -230,10 +230,12 @@ export function ConsensusLeaderboard({
                               {stock.channel_count}
                             </span>
                             <span className="text-[#8B95A8]">
-                              of {selectedCount} channels
+                              of {selectedCount} channel{selectedCount === 1 ? '' : 's'}
                             </span>
                             {stock.channel_count === 1 ? (
-                              <span className="font-bold text-[#F59E0B]">· single channel, no cross-check</span>
+                              selectedCount > 1 ? (
+                                <span className="font-bold text-[#F59E0B]">· single channel, no cross-check</span>
+                              ) : null
                             ) : stock.dissent.length === 0 ? (
                               <span className="font-bold text-[#00D4AA]">· unanimous</span>
                             ) : (
@@ -442,9 +444,11 @@ export function ConsensusLeaderboard({
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                     {stock.channel_count === 1 ? (
-                      <span className="text-[10px] font-mono text-[#F59E0B] px-2 py-0.5 rounded bg-[#F59E0B]/10 border border-[#F59E0B]/20">
-                        Single channel — no cross-check
-                      </span>
+                      selectedCount > 1 ? (
+                        <span className="text-[10px] font-mono text-[#F59E0B] px-2 py-0.5 rounded bg-[#F59E0B]/10 border border-[#F59E0B]/20">
+                          Single channel — no cross-check
+                        </span>
+                      ) : null
                     ) : stock.dissent.length === 0 ? (
                       <span className="text-[10px] font-mono text-[#00D4AA] px-2 py-0.5 rounded bg-[#00D4AA]/10 border border-[#00D4AA]/20">
                         Unanimous across {stock.channel_count} channels

@@ -136,7 +136,7 @@ function CommandPalette({
 
       <div className={`relative w-full max-w-lg ${closing ? 'cmd-panel-out' : 'cmd-panel'}`}>
         <div className="md:hidden flex items-center justify-between mb-4">
-          <span className="font-[family-name:var(--font-geist-mono)] text-base font-extralight tracking-[0.3em] logo-sweep">
+          <span className="font-[family-name:var(--font-geist-mono)] text-base font-extralight tracking-[0.3em] logo-sweep logo-glow">
             <span className="logo-letter">aura</span>
           </span>
           <button
@@ -301,7 +301,7 @@ export function Navbar() {
         <div className="max-w-6xl mx-auto px-4 lg:px-8">
           <div className="flex items-center justify-between h-[72px]">
             <Link href="/" className="group shrink-0">
-              <span className="font-[family-name:var(--font-geist-mono)] text-2xl font-extralight tracking-[0.3em] logo-sweep">
+              <span className="font-[family-name:var(--font-geist-mono)] text-2xl font-extralight tracking-[0.3em] logo-sweep logo-glow">
                 <span className="logo-letter">aura</span>
               </span>
             </Link>
@@ -358,7 +358,7 @@ export function Navbar() {
 
       <div className="md:hidden sticky top-0 z-50 w-full h-8 flex items-center justify-center border-b border-[#1E293B]/30 bg-[#0A0F1A]/90 backdrop-blur-lg">
         <Link href="/">
-          <span className="font-[family-name:var(--font-geist-mono)] text-base font-extralight tracking-[0.3em] logo-sweep">
+          <span className="font-[family-name:var(--font-geist-mono)] text-base font-extralight tracking-[0.3em] logo-sweep logo-glow">
             <span className="logo-letter">aura</span>
           </span>
         </Link>

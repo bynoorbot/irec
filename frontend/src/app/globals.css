@@ -255,6 +255,20 @@
   pointer-events: none;
 }
 
+/* Navbar aura - light that conforms to the wordmark letterforms */
+@keyframes logo-aura-breathe {
+  0%, 100% {
+    filter: drop-shadow(0 0 0.04em rgba(0, 255, 208, 0.22)) drop-shadow(0 0 0.20em rgba(0, 212, 170, 0.20));
+  }
+  50% {
+    filter: drop-shadow(0 0 0.07em rgba(0, 255, 208, 0.42)) drop-shadow(0 0 0.46em rgba(0, 212, 170, 0.48));
+  }
+}
+
+.logo-glow .logo-letter {
+  animation: logo-aura-breathe 6.5s ease-in-out infinite;
+}
+
 /* Hero pulse line */
 .hero-pulse-line {
   animation: pulse-line 1.8s ease-in-out 1s 1 both;
@@ -714,6 +728,10 @@
     opacity: 1;
     transform: none;
     filter: none;
+  }
+  .logo-glow .logo-letter {
+    animation: none;
+    filter: drop-shadow(0 0 0.05em rgba(0, 255, 208, 0.30)) drop-shadow(0 0 0.34em rgba(0, 212, 170, 0.34));
   }
   .greeting-cursor {
     display: none;

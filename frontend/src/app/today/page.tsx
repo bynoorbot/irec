@@ -1,12 +1,12 @@
 'use client'
 
-import { useEffect, useState, useMemo, useRef } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  Activity, Grid, Layers, ChevronLeft, ChevronRight, Info, AlertTriangle, Sparkles,
-  ArrowRight, ArrowLeft, Maximize, Server, Radio, ShieldCheck, ChevronDown, ChevronUp
+  Activity, Grid, Layers, ChevronLeft, ChevronRight, Info, Sparkles,
+  ArrowRight, ArrowLeft, Maximize, Server, Radio, ShieldCheck
 } from 'lucide-react'
 
 // Custom Youtube Icon SVG
@@ -25,19 +25,15 @@ function YoutubeIcon({ className = "w-4 h-4" }: { className?: string }) {
 
 import HolographicCard from '@/components/HolographicCard'
 import TextScramble from '@/components/TextScramble'
-import PulseField from '@/components/PulseField'
 import {
   formatRelativeTime,
-  formatLocalTime,
-  formatMarketTime,
-  formatDateTime,
   normalizeAvgConviction100,
 } from '@/lib/utils'
 import { TVMiniChart } from '@/components/TVWidgets'
 import TodayAuraReactor from '@/components/today/TodayAuraReactor'
 import TodayEarlyRadar from '@/components/today/TodayEarlyRadar'
 import TodayTerminalList, { SortOption, sortLabel } from '@/components/today/TodayTerminalList'
-import TopAlphaSection from '@/components/alpha/TopAlphaSection'
+import TodayAnswer, { AllSignalsDisclosure } from '@/components/today/TodayAnswer'
 import { useTodayPlays } from '@/lib/hooks/useTodayPlays'
 import { Play, TodayPlaysData, CatalystOpinion, VideoSummaryInfo } from '@/lib/types'
 
@@ -438,30 +434,6 @@ function PulseStream({
   )
 }
 
-// --- Skeleton Loaders ---
-
-function SkeletonCard() {
-  return (
-    <div className="rounded-2xl border border-[#1E293B] bg-[#141B2D]/30 p-5 md:p-6 space-y-4 animate-pulse">
-      <div className="flex justify-between items-start">
-        <div className="space-y-2">
-          <div className="h-6 w-24 bg-[#1E293B] rounded" />
-          <div className="h-3 w-40 bg-[#1E293B] rounded" />
-        </div>
-        <div className="w-14 h-14 bg-[#1E293B] rounded-full" />
-      </div>
-      <div className="space-y-2">
-        <div className="h-3 w-full bg-[#1E293B] rounded" />
-        <div className="h-3 w-[90%] bg-[#1E293B] rounded" />
-      </div>
-      <div className="pt-4 border-t border-[#1E293B]/40 space-y-1.5">
-        <div className="h-3 w-[60%] bg-[#1E293B] rounded" />
-        <div className="h-2 w-full bg-[#1E293B] rounded" />
-      </div>
-    </div>
-  )
-}
-
 // TerminalList is imported from @/components/today/TodayTerminalList
 const TerminalList = TodayTerminalList
 
@@ -480,7 +452,7 @@ export default function TodayPlaysPage() {
   const [isDesktop, setIsDesktop] = useState(true)
   const baseCount = isDesktop ? 18 : 6
   const [visibleCount, setVisibleCount] = useState(18)
-  const headerRef = useRef<HTMLDivElement>(null)
+  const [allSignalsOpen, setAllSignalsOpen] = useState(false)
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -497,14 +469,6 @@ export default function TodayPlaysPage() {
     setVisibleCount(baseCount)
   }, [activeTab, tierFilter, sortBy, baseCount])
 
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLElement>) => {
-    const el = headerRef.current
-    if (!el) return
-    const rect = el.getBoundingClientRect()
-    el.style.setProperty('--mouse-x', `${e.clientX - rect.left}px`)
-    el.style.setProperty('--mouse-y', `${e.clientY - rect.top}px`)
-  }
 
   // Restore user session tab preferences & handle mobile responsiveness
   useEffect(() => {
@@ -593,11 +557,6 @@ export default function TodayPlaysPage() {
   const strongPlays = activePlays.filter(p => (p.signal_tier ? p.signal_tier === 'strong' : p.aura_score >= 50))
   const emergingPlays = activePlays.filter(p => (p.signal_tier ? p.signal_tier === 'emerging' : p.aura_score < 50))
 
-  const strongBuyCount = buyPlays.filter(p => (p.signal_tier ? p.signal_tier === 'strong' : p.aura_score >= 50)).length
-  const emergingBuyCount = buyPlays.filter(p => (p.signal_tier ? p.signal_tier === 'emerging' : p.aura_score < 50)).length
-  const strongSellCount = sellPlays.filter(p => (p.signal_tier ? p.signal_tier === 'strong' : p.aura_score >= 50)).length
-  const emergingSellCount = sellPlays.filter(p => (p.signal_tier ? p.signal_tier === 'emerging' : p.aura_score < 50)).length
-
   const displayedPlays = useMemo(() => {
     if (tierFilter === 'strong') return strongPlays
     if (tierFilter === 'emerging') return emergingPlays
@@ -625,69 +584,6 @@ export default function TodayPlaysPage() {
   const earlyBgContainer = isBuyTab ? 'from-[#16A34A]/12 via-[#141B2D]/60 to-transparent' : 'from-[#F87171]/10 via-[#141B2D]/60 to-transparent'
   const earlyBorderContainer = isBuyTab ? 'border-[#16A34A]/30' : 'border-[#F87171]/25'
 
-  const moodConfig = useMemo(() => {
-    if (!data) return null
-    // Base market mood on High Conviction signals only (score 50+), not early radar
-    const buyCount = data.plays.filter(p => p.direction === 'BUY' && (p.signal_tier ? p.signal_tier === 'strong' : p.aura_score >= 50)).length
-    const sellCount = data.plays.filter(p => p.direction === 'SELL' && (p.signal_tier ? p.signal_tier === 'strong' : p.aura_score >= 50)).length
-    const total = buyCount + sellCount
-
-    if (total === 0) {
-      return {
-        color: 'text-[#8B95A8]',
-        glow: 'from-[#8B95A8]/10 to-[#141B2D]/5',
-        title: 'Neutral State',
-        byline: 'No high conviction signals detected today.',
-        scoreText: '0 signals',
-      }
-    }
-
-    const buyRatio = buyCount / total
-    const scoreText = `${Math.round(buyRatio * 100)}% Bullish Bias`
-
-    if (buyRatio >= 0.8) {
-      return {
-        color: 'text-[#00D4AA] drop-shadow-[0_0_10px_rgba(0,212,170,0.3)]',
-        glow: 'from-[#00D4AA]/20 to-[#00FFD0]/5',
-        title: 'Extreme Bullish',
-        byline: "Unwavering upside consensus. Analyst pipelines are loaded with green indicators.",
-        scoreText,
-      }
-    } else if (buyRatio > 0.55) {
-      return {
-        color: 'text-[#00D4AA]',
-        glow: 'from-[#00D4AA]/15 to-[#00D4AA]/5',
-        title: 'Bullish Momentum',
-        byline: "Clear buy bias. Market sentiment leans towards growth indicators today.",
-        scoreText,
-      }
-    } else if (buyRatio <= 0.2) {
-      return {
-        color: 'text-[#FF4D6A] drop-shadow-[0_0_10px_rgba(255,77,106,0.3)]',
-        glow: 'from-[#FF4D6A]/20 to-[#FF1744]/5',
-        title: 'Extreme Bearish',
-        byline: "Severe downside conviction. Defensive hedging is highly recommended.",
-        scoreText,
-      }
-    } else if (buyRatio < 0.45) {
-      return {
-        color: 'text-[#FF4D6A]',
-        glow: 'from-[#FF4D6A]/15 to-[#FF4D6A]/5',
-        title: 'Bearish Bias',
-        byline: "Under pressure. Sellers outpace buyers in latest transcripts.",
-        scoreText,
-      }
-    } else {
-      return {
-        color: 'text-[#8B95A8]',
-        glow: 'from-[#8B95A8]/10 to-[#141B2D]/5',
-        title: 'Mixed Signals',
-        byline: "Tug-of-war. Bulls and Bears are divided on short term direction.",
-        scoreText,
-      }
-    }
-  }, [data])
-
   const renderCyberRadarHeader = () => (
     <TodayEarlyRadar
       isBuyTab={isBuyTab}
@@ -697,8 +593,11 @@ export default function TodayPlaysPage() {
     />
   )
 
+  const mainPad =
+    allSignalsOpen ? 'pb-[10rem] md:pb-8' : 'pb-8'
+
   return (
-    <main id="main" tabIndex={-1} className="flex-1 w-full mx-auto relative min-h-screen pb-[10rem] md:pb-8 overflow-x-clip outline-none">
+    <main id="main" tabIndex={-1} className={`flex-1 w-full mx-auto relative min-h-screen ${mainPad} overflow-x-clip outline-none`}>
       {/* Premium SVG Noise Texture Overlay */}
       <div
         className="fixed inset-0 pointer-events-none z-50 opacity-[0.015] mix-blend-overlay"
@@ -723,161 +622,19 @@ export default function TodayPlaysPage() {
 
       <div className="w-full max-w-6xl mx-auto px-4 md:px-8 py-8 relative z-10">
 
-        {/* Unified Dashboard Header */}
-        <section 
-          ref={headerRef}
-          className="mb-10 relative overflow-hidden rounded-3xl border border-[#1E293B] bg-[#141B2D]/45 backdrop-blur-md shadow-xl shadow-black/30 group"
-          onMouseMove={handleMouseMove}
-        >
-          {/* Mouse Tracking Glow */}
-          <div 
-            className="pointer-events-none absolute inset-0 z-20 transition-opacity duration-300 opacity-0 group-hover:opacity-100"
-            style={{
-              background: `radial-gradient(600px circle at var(--mouse-x, 0px) var(--mouse-y, 0px), rgba(255,255,255,0.04), transparent 40%)`
-            }}
-          />
-          
-          {/* Primary: Living EKG Verdict Header (Market Pulse) */}
-          <div className="relative p-6 md:px-10 md:py-8 z-10">
-            {data && (
-              <>
-                <div className={`absolute top-0 right-1/4 w-[300px] h-[300px] rounded-full blur-[110px] pointer-events-none bg-gradient-to-br ${moodConfig?.glow} opacity-60 transition-all duration-1000`} />
-                <PulseField overallMood={moodConfig?.title || 'Neutral'} direction={activeTab} />
-              </>
-            )}
+        <TodayAnswer
+          plays={data?.plays ?? []}
+          loading={loading}
+          error={error}
+        />
 
-            <div className="relative z-10 flex flex-col xl:flex-row xl:items-center justify-between gap-6">
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <Activity className={`w-3.5 h-3.5 ${activeColorText} animate-pulse`} />
-                    <p className="text-[10px] font-black uppercase tracking-[0.3em] text-[#8B95A8] font-[family-name:var(--font-geist-mono)]">
-                      Market Pulse
-                    </p>
-                  </div>
-                </div>
-
-                {loading ? (
-                  <div className="space-y-2 mt-3">
-                    <div className="h-8 w-52 bg-[#1E293B] rounded animate-pulse" />
-                    <div className="h-2.5 w-80 bg-[#1E293B]/60 rounded animate-pulse" />
-                  </div>
-                ) : error ? (
-                  <div className="mt-3">
-                    <h2 className="text-lg font-bold text-[#FF4D6A] flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4" /> Off-grid Node
-                    </h2>
-                    <p className="text-xs text-[#64748B] mt-1">
-                      Failed to synchronise with feed data. {error}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="mt-2.5">
-                    <div className="flex items-center gap-3 flex-wrap">
-                      <h1 className={`text-4xl md:text-6xl font-black tracking-tighter ${moodConfig?.color} transition-all duration-1000 leading-none`}>
-                        {moodConfig?.title}
-                      </h1>
-                      <span className="text-xs md:text-sm text-[#64748B] font-bold font-[family-name:var(--font-geist-mono)] bg-[#0A0F1A]/80 border border-[#1E293B] px-3 py-1.5 md:px-4 md:py-2 rounded-xl">
-                        {moodConfig?.scoreText}
-                      </span>
-                    </div>
-                    <p className="text-sm text-[#8B95A8] mt-3 max-w-xl leading-relaxed">
-                      {moodConfig?.byline}
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              {/* Quick Metrics Bar -> Tug-of-War Polarity Gauge */}
-              {!loading && !error && data && (
-                <div className="flex flex-col gap-2 shrink-0 self-start xl:self-auto w-full xl:w-[380px]">
-                  <div className="flex flex-col justify-center rounded-2xl border border-[#1E293B] bg-[#0A0F1A]/80 p-5 font-[family-name:var(--font-geist-mono)] shadow-[inset_0_0_20px_rgba(0,0,0,0.5)]">
-                    <div className="flex items-end justify-between mb-3">
-                      <div className="flex flex-col">
-                        <span className="text-2xl md:text-3xl font-black text-[#00D4AA] leading-none">{strongBuyCount}</span>
-                        <span className="text-[9px] md:text-[10px] uppercase tracking-widest text-[#64748B] mt-1 font-bold">Buy Nodes</span>
-                        <div className="flex items-center gap-1.5 text-[9px] text-[#8B95A8] mt-1">
-                          <span className="text-[#00D4AA] font-bold">High</span>
-                          <span>•</span>
-                          <button
-                            type="button"
-                            onClick={() => { setActiveTab('BUY'); setTierFilter('emerging'); setStreamIndex(0); }}
-                            className="text-[#16A34A] hover:text-[#22C55E] font-bold hover:underline flex items-center gap-0.5 cursor-pointer transition-colors"
-                            title="Filter to Early Radar Buy Signals"
-                          >
-                            <span>+{emergingBuyCount} Early</span>
-                          </button>
-                        </div>
-                      </div>
-                      <div className="flex flex-col items-end">
-                        <span className="text-2xl md:text-3xl font-black text-[#FF4D6A] leading-none">{strongSellCount}</span>
-                        <span className="text-[9px] md:text-[10px] uppercase tracking-widest text-[#64748B] mt-1 font-bold">Sell Nodes</span>
-                        <div className="flex items-center gap-1.5 text-[9px] text-[#8B95A8] mt-1">
-                          <button
-                            type="button"
-                            onClick={() => { setActiveTab('SELL'); setTierFilter('emerging'); setStreamIndex(0); }}
-                            className="text-[#F87171] hover:text-[#EF4444] font-bold hover:underline flex items-center gap-0.5 cursor-pointer transition-colors"
-                            title="Filter to Early Radar Sell Signals"
-                          >
-                            <span>+{emergingSellCount} Early</span>
-                          </button>
-                          <span>•</span>
-                          <span className="text-[#FF4D6A] font-bold">High</span>
-                        </div>
-                      </div>
-                    </div>
-                    
-                    {/* The Gauge */}
-                    <div className="relative w-full h-2.5 bg-[#141B2D] rounded-full overflow-hidden flex border border-[#1E293B]/60">
-                      <div 
-                        className="h-full bg-[#00D4AA] shadow-[0_0_8px_#00D4AA] transition-all duration-1000 ease-out"
-                        style={{ width: `${(strongBuyCount / Math.max(1, strongBuyCount + strongSellCount)) * 100}%` }}
-                      />
-                      <div 
-                        className="h-full bg-[#FF4D6A] shadow-[0_0_8px_#FF4D6A] transition-all duration-1000 ease-out"
-                        style={{ width: `${(strongSellCount / Math.max(1, strongBuyCount + strongSellCount)) * 100}%` }}
-                      />
-                      {/* Center Mark */}
-                      <div className="absolute top-0 bottom-0 left-1/2 w-px bg-white/20" />
-                    </div>
-                  </div>
-
-                  {/* Move Synced Timestamp here */}
-                  <div className="flex items-center justify-end gap-1.5 text-[8px] text-[#475569] font-[family-name:var(--font-geist-mono)] pr-2">
-                    <span className={`w-1 h-1 rounded-full ${activeColorBg} opacity-50`}></span>
-                    Synced {formatDateTime(data.generated_at)}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Secondary: Explainer Strip */}
-          <div className="border-t border-[#1E293B]/60 bg-[#0A0F1A]/50 px-6 py-3.5 md:px-10">
-            <div className="flex items-center gap-3">
-              <Sparkles className="w-4 h-4 text-[#475569] shrink-0" />
-              <p className="text-xs text-[#64748B] leading-relaxed max-w-none font-sans">
-                <span className="font-bold text-[#8B95A8] mr-1">30-Day Trailing Lookback.</span> 
-                This feed aggregates and quantifies conviction signals from elite finance channels, filtering noise to surface actionable insights where analyst consensus is strongest.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Pinned Executive Alpha Section */}
-        {!error && (
-          <div className="mb-8">
-            <TopAlphaSection
-              plays={data?.plays || []}
-              loading={loading}
-              showScreenerLink={false}
-            />
-          </div>
-        )}
-
-        {/* HUD Sort Controls */}
         {!loading && !error && data && (
-          <div className="hidden md:flex flex-col gap-3 mb-6">
+          <AllSignalsDisclosure
+            playsCount={data.plays.length}
+            open={allSignalsOpen}
+            onToggle={() => setAllSignalsOpen((v) => !v)}
+          >
+        <div className="hidden md:flex flex-col gap-3 mb-6">
 
 
             {/* Top Toolbar */}
@@ -963,11 +720,8 @@ export default function TodayPlaysPage() {
               </div>
             </div>
           </div>
-        )}
 
-        {/* Mobile Strategy Explanation */}
-        {!loading && !error && data && (
-          <div className="md:hidden mb-4">
+        <div className="md:hidden mb-4">
             <div className={`relative overflow-hidden rounded-xl border ${isAuraScore ? 'border-[#00D4AA]/20' : 'border-[#1E293B]/70'} bg-[#141B2D]/50 px-3.5 py-3 transition-all duration-500`}>
               <div className="relative flex items-start gap-2.5">
                 <Sparkles className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${activeColorText}`} />
@@ -986,36 +740,8 @@ export default function TodayPlaysPage() {
               </div>
             </div>
           </div>
-        )}
 
-        {/* Main Content Area */}
-        {loading ? (
-          <div className="space-y-8 animate-fade-up">
-            <div className="flex gap-4 border-b border-[#1E293B] pb-px">
-              <div className="h-8 w-24 bg-[#1E293B] rounded-t-lg" />
-              <div className="h-8 w-24 bg-[#1E293B] rounded-t-lg" />
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              <SkeletonCard />
-              <SkeletonCard />
-              <SkeletonCard />
-            </div>
-          </div>
-        ) : error ? (
-          <div className="text-center py-16 border border-[#1E293B] bg-[#141B2D]/20 rounded-2xl relative overflow-hidden">
-            <AlertTriangle className="w-12 h-12 mx-auto text-[#FF4D6A] mb-4 animate-bounce" />
-            <h3 className="text-lg font-bold text-[#F1F5F9]">Failed to Sync Channels</h3>
-            <p className="text-xs text-[#64748B] mt-2 max-w-xs mx-auto">
-              Please check your database connectivity or API network route.
-            </p>
-            <button
-              onClick={() => window.location.reload()}
-              className="mt-6 px-4 py-2 text-xs font-bold rounded-lg bg-[#00D4AA]/10 hover:bg-[#00D4AA]/25 text-[#00D4AA] border border-[#00D4AA]/30 transition-all duration-200"
-            >
-              Re-initialize Link
-            </button>
-          </div>
-        ) : buyPlays.length === 0 && sellPlays.length === 0 ? (
+        {buyPlays.length === 0 && sellPlays.length === 0 ? (
           <div className="text-center py-16 border border-[#1E293B] bg-[#141B2D]/15 rounded-3xl">
             <Activity className="w-12 h-12 mx-auto text-[#64748B] mb-4" />
             <h3 className="text-lg font-bold text-[#F1F5F9]">No Actionable Signals</h3>
@@ -1398,10 +1124,12 @@ export default function TodayPlaysPage() {
 
           </div>
         )}
+          </AllSignalsDisclosure>
+        )}
       </div>
 
       {/* 📱 MOBILE FLOATING DOCK 📱 */}
-      {!loading && !error && data && (
+      {allSignalsOpen && !loading && !error && data && (
         <div className="md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom,0px)+0.75rem)] left-4 right-4 z-30 bg-[#0A0F1A]/90 backdrop-blur-xl border border-[#5B6E88] shadow-2xl rounded-2xl overflow-hidden select-none">
 
           {/* Top row: Stream navigation — only visible in stream mode */}
